@@ -10,7 +10,7 @@ import { useFocusEffect } from '@react-navigation/native';
 import api from '../services/api';
 import ActivityHeatmap from '../components/ActivityHeatmap';
 import StreakSummary, { StreakData } from '../components/StreakSummary';
-import YearStats, { LiveExtras } from '../components/YearStats';
+import YearStats, { ItemStats, LiveExtras } from '../components/YearStats';
 import type { ArchivedYearData } from './statsArchiveData';
 
 const REFRESH_TINT = '#1D9E75';
@@ -74,6 +74,7 @@ const StatsScreen: React.FC = () => {
       fetchStreakData();
       fetchHeatmapData();
       fetchYear();
+      fetchItems(); // every visit, so added/deleted items show at once
     }, [currentYear, currentMonth])
   );
 
@@ -88,6 +89,7 @@ const StatsScreen: React.FC = () => {
       fetchStreakData(),
       fetchHeatmapData(),
       fetchYear(),
+      fetchItems(),
     ]);
     setIsRefreshing(false);
   };
@@ -109,6 +111,20 @@ const StatsScreen: React.FC = () => {
       setHeatmapData(response.data.data);
     } catch (error) {
       console.error('Failed to fetch heatmap data:', error);
+    }
+  };
+
+  // Routine: lifetime % per Anytime item and weekly goal.
+  const [items, setItems] = useState<ItemStats | null>(null);
+  const [itemsFailed, setItemsFailed] = useState(false);
+  const fetchItems = async () => {
+    try {
+      const response = await api.get('/api/stats/items');
+      setItems(response.data.data ?? null);
+      setItemsFailed(false);
+    } catch (error) {
+      console.warn('Failed to fetch item stats:', error);
+      setItemsFailed(true);
     }
   };
 
@@ -149,7 +165,7 @@ const StatsScreen: React.FC = () => {
         />
 
         {/* This year so far, laid out like a Stats Archive year */}
-        {year ? <YearStats data={year.year} live={year.live} /> : null}
+        {year ? <YearStats data={year.year} live={year.live} items={items} itemsFailed={itemsFailed && !items} /> : null}
       </ScrollView>
     </SafeAreaView>
   );

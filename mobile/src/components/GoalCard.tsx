@@ -5,6 +5,7 @@ import Svg, { Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
 import { RoutineGoal } from '../types/routine';
 import { withAlpha } from '../utils/timeOfDay';
 import Checkbox from './Checkbox';
+import { byCounter } from '../utils/byCounter';
 
 // One goal card (This week / This month / This year). Same interaction model
 // as the Today card: tap checks off (or selects in multi-select), hold opens
@@ -177,7 +178,7 @@ const GoalCard: React.FC<Props> = ({
         </View>
       </Pressable>
 
-      {expanded && goals.map(goal => {
+      {expanded && byCounter(goals).map(goal => {
         const editing = goal.id === editingId;
         const selected = selectedIds.has(goal.id);
         const showCount = goal.target_count > 1 && goal.current_count > 0;

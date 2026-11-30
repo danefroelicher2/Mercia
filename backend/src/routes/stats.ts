@@ -7,6 +7,7 @@ import { getLLM } from '../services/merciaCore';
 import { liveExtras } from '../lib/statsLifetime';
 import { summarizeYear, localDate, validZone } from '../lib/routineYear';
 import { loadDayStreaks } from '../lib/activityStreaks';
+import { itemStats } from '../lib/itemStats';
 
 const router = Router();
 
@@ -32,6 +33,20 @@ function getLocalDateString(timezone?: string): string {
 const logActivitySchema = z.object({
   activityType: z.enum(['ai_chat_sent', 'task_completed', 'goal_completed']),
   timezone: z.string().optional(),
+});
+
+// ============================================
+// GET /api/stats/items — lifetime completion % per Anytime item and weekly
+// goal (see lib/itemStats)
+// ============================================
+router.get('/items', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const data = await itemStats(req.user!.id, req.header('x-timezone') ?? (req.query.timezone as string | undefined));
+    res.json({ success: true, data });
+  } catch (error: any) {
+    console.error('[Stats] items failed:', error);
+    res.status(500).json({ success: false, error: error.message });
+  }
 });
 
 // ============================================

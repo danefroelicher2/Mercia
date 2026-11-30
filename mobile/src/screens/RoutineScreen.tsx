@@ -21,6 +21,7 @@ import ActionMenu, { ActionMenuItem } from '../components/ActionMenu';
 import RoutineSettingsSheet from '../components/RoutineSettingsSheet';
 import GoalCard from '../components/GoalCard';
 import NotepadCard from '../components/NotepadCard';
+import { byCounter, sameCountNeighbor } from '../utils/byCounter';
 import AnytimeCard from '../components/AnytimeCard';
 import { parseCountSuffix, textOnColor, withAlpha } from '../utils/timeOfDay';
 
@@ -679,6 +680,8 @@ const RoutineScreen: React.FC = () => {
 
   // Apply a text and/or count change locally, then save it.
   const updateTask = async (task: RoutineTask, changes: { text?: string; targetCount?: number }) => {
+    // A new count re-sorts the list (biggest counter first): slide it there.
+    if (changes.targetCount !== undefined) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setTasks(prev => prev.map(t => {
       if (t.id !== task.id) return t;
       const next = { ...t };
@@ -743,12 +746,15 @@ const RoutineScreen: React.FC = () => {
     );
   };
 
+  // Swap with the neighbor of the same count (lists are sorted by counter),
+  // then save the whole shown order.
   const handleMoveTask = async (task: RoutineTask, direction: -1 | 1) => {
-    const list = tasks.slice();
-    const index = list.findIndex(t => t.id === task.id);
-    const target = index + direction;
-    if (index < 0 || target < 0 || target >= list.length) return;
-    [list[index], list[target]] = [list[target], list[index]];
+    const list = byCounter(tasks);
+    const other = sameCountNeighbor(list, task.id, direction);
+    if (!other) return;
+    const a = list.findIndex(t => t.id === task.id);
+    const b = list.findIndex(t => t.id === other.id);
+    [list[a], list[b]] = [list[b], list[a]];
     setTasks(list);
     try {
       const ids = (await Promise.all(list.map(t => resolveTaskId(t.id)))).filter((id): id is string => !!id);
@@ -771,12 +777,12 @@ const RoutineScreen: React.FC = () => {
       openBulkMenu();
       return;
     }
-    const index = tasks.findIndex(t => t.id === task.id);
+    const sorted = byCounter(tasks);
     const items: ActionMenuItem[] = [
       { label: 'Edit', icon: 'create-outline', onPress: () => setEditingTaskId(task.id) },
     ];
-    if (index > 0) items.push({ label: 'Move up', icon: 'arrow-up', onPress: () => handleMoveTask(task, -1) });
-    if (index >= 0 && index < tasks.length - 1) {
+    if (sameCountNeighbor(sorted, task.id, -1)) items.push({ label: 'Move up', icon: 'arrow-up', onPress: () => handleMoveTask(task, -1) });
+    if (sameCountNeighbor(sorted, task.id, 1)) {
       items.push({ label: 'Move down', icon: 'arrow-down', onPress: () => handleMoveTask(task, 1) });
     }
     items.push({
@@ -934,6 +940,8 @@ const RoutineScreen: React.FC = () => {
 
   // Apply a text and/or count change locally, then save it.
   const updateGoal = async (goal: RoutineGoal, changes: { text?: string; targetCount?: number }) => {
+    // A new count re-sorts the list (biggest counter first): slide it there.
+    if (changes.targetCount !== undefined) LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     setGoalsOf(goal.type)(prev => prev.map(g => {
       if (g.id !== goal.id) return g;
       const next = { ...g };
@@ -985,11 +993,12 @@ const RoutineScreen: React.FC = () => {
   };
 
   const handleMoveGoal = async (goal: RoutineGoal, direction: -1 | 1) => {
-    const list = goalsOf(goal.type).slice();
-    const index = list.findIndex(g => g.id === goal.id);
-    const target = index + direction;
-    if (index < 0 || target < 0 || target >= list.length) return;
-    [list[index], list[target]] = [list[target], list[index]];
+    const list = byCounter(goalsOf(goal.type));
+    const other = sameCountNeighbor(list, goal.id, direction);
+    if (!other) return;
+    const a = list.findIndex(g => g.id === goal.id);
+    const b = list.findIndex(g => g.id === other.id);
+    [list[a], list[b]] = [list[b], list[a]];
     setGoalsOf(goal.type)(list);
     try {
       const ids = (await Promise.all(list.map(g => resolveGoalId(g.id)))).filter((id): id is string => !!id);
@@ -1013,13 +1022,12 @@ const RoutineScreen: React.FC = () => {
       openBulkMenu();
       return;
     }
-    const list = goalsOf(goal.type);
-    const index = list.findIndex(g => g.id === goal.id);
+    const sorted = byCounter(goalsOf(goal.type));
     const items: ActionMenuItem[] = [
       { label: 'Edit', icon: 'create-outline', onPress: () => setEditingGoalId(goal.id) },
     ];
-    if (index > 0) items.push({ label: 'Move up', icon: 'arrow-up', onPress: () => handleMoveGoal(goal, -1) });
-    if (index >= 0 && index < list.length - 1) {
+    if (sameCountNeighbor(sorted, goal.id, -1)) items.push({ label: 'Move up', icon: 'arrow-up', onPress: () => handleMoveGoal(goal, -1) });
+    if (sameCountNeighbor(sorted, goal.id, 1)) {
       items.push({ label: 'Move down', icon: 'arrow-down', onPress: () => handleMoveGoal(goal, 1) });
     }
     items.push({

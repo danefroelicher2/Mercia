@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { RoutineTask } from '../types/routine';
 import { TASK_SECTION_COLORS, withAlpha } from '../utils/timeOfDay';
 import Checkbox from './Checkbox';
+import { byCounter } from '../utils/byCounter';
 
 // The Routine tab's Anytime list (between the notepad and Goals): things to
 // do on the day picked in the week calendar, no times. Styled like the old
@@ -80,7 +81,7 @@ const AnytimeCard: React.FC<Props> = ({ items, accent, editingId, selectedIds, o
         )}
       </View>
 
-      {items.map(item => {
+      {byCounter(items).map(item => {
         const editing = item.id === editingId;
         const selected = selectedIds.has(item.id);
         const showCount = item.target_count > 1 && item.current_count > 0;

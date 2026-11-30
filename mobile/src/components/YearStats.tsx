@@ -25,6 +25,11 @@ export interface LiveExtras {
   };
 }
 
+// Stats tab → Routine: lifetime completion % per Anytime item / weekly goal
+// (GET /api/stats/items).
+export interface ItemStat { label: string; done: number; target: number; pct: number | null; weeks: number }
+export interface ItemStats { anytime: ItemStat[]; weekly: ItemStat[] }
+
 const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const longDate = (d: string) => `${MONTHS_SHORT[Number(d.slice(5, 7)) - 1]} ${Number(d.slice(8, 10))}, ${d.slice(0, 4)}`;
 
@@ -36,7 +41,7 @@ const daysAgo = (date: string) => {
   return Math.round((today - Date.parse(`${date}T00:00:00Z`)) / DAY_MS);
 };
 
-const YearStats: React.FC<{ data: ArchivedYearData; live?: LiveExtras }> = ({ data: d, live }) => {
+const YearStats: React.FC<{ data: ArchivedYearData; live?: LiveExtras; items?: ItemStats | null; itemsFailed?: boolean }> = ({ data: d, live, items, itemsFailed }) => {
   const crossed = (b: Bucket) =>
     b.planned > 0 ? `${num(b.done)} of ${num(b.planned)} crossed off${b.points ? ` · +${b.points} goal pts` : ''}` : 'nothing planned';
 
@@ -57,49 +62,60 @@ const YearStats: React.FC<{ data: ArchivedYearData; live?: LiveExtras }> = ({ da
 
   return (
     <View style={styles.root}>
+      {live ? (
+        <>
+          {/* Routine: each Anytime item and weekly goal, lifetime % done */}
+          <Group name="Routine" />
+          <ItemBlock title="Anytime" list={items?.anytime} failed={itemsFailed} empty="No Anytime items yet" />
+          <ItemBlock title="Weekly goals" list={items?.weekly} failed={itemsFailed} empty="No weekly goals yet" />
+        </>
+      ) : (
+        <>
       {/* Routine leads. Left-aligned on the Stats tab; centered in a Stats Archive year. */}
-      <Group name="Routine" centered={!live} />
-      <Block title="By part of day">
-        {shownSections.map((s, i) => {
-          const b = d.bySection[s];
-          return (
-            <View key={s} style={[styles.row, i < shownSections.length - 1 && styles.divider]}>
-              <View style={styles.rowTop}>
-                <Text style={styles.label}>{cap(s)}</Text>
-                <Text style={styles.value}>{pct(b?.rate)}</Text>
-              </View>
-              <Bar ratio={b?.rate ?? 0} color={TASK_SECTION_COLORS[s]} />
-              <Text style={styles.sub}>{b ? crossed(b) : '—'}</Text>
-            </View>
-          );
-        })}
-      </Block>
-      <Block title="By weekday">
-        <View style={styles.chart}>
-          {WEEKDAYS.map((k, i) => {
-            const on = canCompare && i === best;
+        <Group name="Routine" centered={!live} />
+        <Block title="By part of day">
+          {shownSections.map((s, i) => {
+            const b = d.bySection[s];
             return (
-              <View key={k} style={styles.col}>
-                <Text style={[styles.colValue, on && { color: '#FFFFFF' }]}>{pct(d.byWeekday[k]?.rate)}</Text>
-                <View style={styles.colTrack}>
-                  <View style={[styles.colFill, { height: `${(wdRates[i] / wdMax) * 100}%`, backgroundColor: ROUTINE, opacity: on ? 1 : 0.4 }]} />
+              <View key={s} style={[styles.row, i < shownSections.length - 1 && styles.divider]}>
+                <View style={styles.rowTop}>
+                  <Text style={styles.label}>{cap(s)}</Text>
+                  <Text style={styles.value}>{pct(b?.rate)}</Text>
                 </View>
-                <Text style={[styles.colDay, on && { color: '#E8E8E8' }]}>{cap(k).slice(0, 3)}</Text>
+                <Bar ratio={b?.rate ?? 0} color={TASK_SECTION_COLORS[s]} />
+                <Text style={styles.sub}>{b ? crossed(b) : '—'}</Text>
               </View>
             );
           })}
-        </View>
-        <Text style={styles.chartNote}>
-          {canCompare
-            ? `Best ${cap(WEEKDAYS[best])} · toughest ${cap(WEEKDAYS[worst])}`
-            : rated.length ? 'Best and toughest days show once there are more days to compare' : 'No routine items planned yet'}
-        </Text>
-      </Block>
-      <Block title="Goals">
-        <Row label="Weekly" value={pct(d.goals.weekly.average)} sub={`average across ${plural(d.goals.weekly.periods, 'week')}${soFar(d.goals.weekly.soFar, 'week')}`} />
-        <Row label="Monthly" value={pct(d.goals.monthly.average)} sub={`average across ${plural(d.goals.monthly.periods, 'month')}${soFar(d.goals.monthly.soFar, 'month')}`} />
-        <Row label="Yearly" value={pct(d.goals.yearly.rate)} sub={`${d.goals.yearly.completed} of ${d.goals.yearly.total} done`} last />
-      </Block>
+        </Block>
+        <Block title="By weekday">
+          <View style={styles.chart}>
+            {WEEKDAYS.map((k, i) => {
+              const on = canCompare && i === best;
+              return (
+                <View key={k} style={styles.col}>
+                  <Text style={[styles.colValue, on && { color: '#FFFFFF' }]}>{pct(d.byWeekday[k]?.rate)}</Text>
+                  <View style={styles.colTrack}>
+                    <View style={[styles.colFill, { height: `${(wdRates[i] / wdMax) * 100}%`, backgroundColor: ROUTINE, opacity: on ? 1 : 0.4 }]} />
+                  </View>
+                  <Text style={[styles.colDay, on && { color: '#E8E8E8' }]}>{cap(k).slice(0, 3)}</Text>
+                </View>
+              );
+            })}
+          </View>
+          <Text style={styles.chartNote}>
+            {canCompare
+              ? `Best ${cap(WEEKDAYS[best])} · toughest ${cap(WEEKDAYS[worst])}`
+              : rated.length ? 'Best and toughest days show once there are more days to compare' : 'No routine items planned yet'}
+          </Text>
+        </Block>
+        <Block title="Goals">
+          <Row label="Weekly" value={pct(d.goals.weekly.average)} sub={`average across ${plural(d.goals.weekly.periods, 'week')}${soFar(d.goals.weekly.soFar, 'week')}`} />
+          <Row label="Monthly" value={pct(d.goals.monthly.average)} sub={`average across ${plural(d.goals.monthly.periods, 'month')}${soFar(d.goals.monthly.soFar, 'month')}`} />
+          <Row label="Yearly" value={pct(d.goals.yearly.rate)} sub={`${d.goals.yearly.completed} of ${d.goals.yearly.total} done`} last />
+        </Block>
+        </>
+      )}
 
       <Group name="Overall" spaced />
       <Block title="Across the app">
@@ -202,6 +218,28 @@ const Lifetime = ({ l }: { l: LiveExtras['lifetime'] }) => (
       <Row label="Days since joining" value={num(l.daysSinceJoining)} sub={`joined ${longDate(l.joined)}`} last />
     </Block>
   </>
+);
+
+// One line per item: name and lifetime %, a bar, "4 of 6 ticks · 2 weeks".
+const ItemBlock = ({ title, list, empty, failed }: { title: string; list?: ItemStat[]; empty: string; failed?: boolean }) => (
+  <Block title={title}>
+    {!list ? <Row label={failed ? "Couldn't load" : 'Loading…'} sub={failed ? 'Pull down to try again' : undefined} value="" last /> : null}
+    {list && list.length === 0 ? <Row label={empty} value="—" last /> : null}
+    {list?.map((it, i) => (
+      <View key={it.label} style={[styles.row, i < list.length - 1 && styles.divider]}>
+        <View style={styles.rowTop}>
+          <Text style={[styles.label, { flex: 1 }]} numberOfLines={2}>{it.label}</Text>
+          <Text style={styles.value}>{it.pct == null ? '—' : `${Math.round(it.pct * 100)}%`}</Text>
+        </View>
+        <Bar ratio={it.pct ?? 0} color={ROUTINE} />
+        <Text style={styles.sub}>
+          {it.pct == null
+            ? 'counts once you tick it or its first week ends'
+            : `${num(it.done)} of ${num(it.target)} ${it.target === 1 ? 'tick' : 'ticks'} · ${plural(it.weeks, 'week')}`}
+        </Text>
+      </View>
+    ))}
+  </Block>
 );
 
 const Group = ({ name, centered, spaced }: { name: string; centered?: boolean; spaced?: boolean }) => (

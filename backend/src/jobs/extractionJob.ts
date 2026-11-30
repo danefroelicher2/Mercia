@@ -1,5 +1,7 @@
 import { CronJob } from 'cron';
 import { getStorage } from '../services/merciaCore';
+import { getSupabase } from '../services/supabase';
+import { addDays, localDate } from '../lib/routineYear';
 
 // ============================================
 // WEEKLY RESET CRON JOB
@@ -49,6 +51,15 @@ async function runWeeklyReset(): Promise<void> {
   // NOTE: Weekly summary generation is now handled by Supabase pg_cron
   // (mercia.generate_weekly_summaries() runs at Monday midnight via pg_cron,
   //  scheduled before this Node.js reset fires)
+
+  // Save each weekly goal's ticks for the week that just ended (Stats →
+  // Routine lifetime %), before anything below unchecks them. Runs Monday
+  // morning Eastern, so the ended week began 7 days ago.
+  const endedWeek = addDays(localDate(new Date(), 'America/New_York'), -7);
+  const snap = await getSupabase().schema('mercia').rpc('snapshot_weekly_goals', { p_week: endedWeek });
+  // A failed save mustn't stop the reset itself.
+  if (snap.error) console.error('[Reset] Saving weekly goal results failed:', snap.error);
+  else console.log(`[Reset] Saved ${snap.data} weekly goal results for week of ${endedWeek}`);
 
   console.log('[Reset] Updating weekly goals to current week...');
   await storage.updateWeeklyGoalsToCurrentWeek();
