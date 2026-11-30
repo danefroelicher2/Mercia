@@ -57,26 +57,8 @@ const YearStats: React.FC<{ data: ArchivedYearData; live?: LiveExtras }> = ({ da
 
   return (
     <View style={styles.root}>
-      {live ? <Lifetime l={live.lifetime} /> : null}
-
-      {/* Left-aligned on the Stats tab; centered in a Stats Archive year. */}
-      <Group name="Overall" centered={!live} spaced={!!live} />
-      <Block title="Across the app">
-        <Row label="Actions" value={d.overall ? num(d.overall.actions) : '—'} sub="items and goals crossed off, gym days, messages" />
-        <Row
-          label="Most active month"
-          value={d.overall?.mostActiveMonth ? monthName(d.overall.mostActiveMonth.month) : '—'}
-          sub={d.overall?.mostActiveMonth ? plural(d.overall.mostActiveMonth.activeDays, 'active day') : undefined}
-          last
-        />
-      </Block>
-      <Block title="Days">
-        <Row label="Perfect days" value={num(d.perfectDays)} sub="every item of the day crossed off" />
-        <Row label="Missed days" value={num(d.missedDays)} sub="no action at all" />
-        <Row label="Consistency" value={pct(d.consistency)} sub={`${num(d.actionDays)} of ${num(d.countedDays)} days with an action`} last />
-      </Block>
-
-      <Group name="Routine" spaced />
+      {/* Routine leads. Left-aligned on the Stats tab; centered in a Stats Archive year. */}
+      <Group name="Routine" centered={!live} />
       <Block title="By part of day">
         {shownSections.map((s, i) => {
           const b = d.bySection[s];
@@ -117,6 +99,22 @@ const YearStats: React.FC<{ data: ArchivedYearData; live?: LiveExtras }> = ({ da
         <Row label="Weekly" value={pct(d.goals.weekly.average)} sub={`average across ${plural(d.goals.weekly.periods, 'week')}${soFar(d.goals.weekly.soFar, 'week')}`} />
         <Row label="Monthly" value={pct(d.goals.monthly.average)} sub={`average across ${plural(d.goals.monthly.periods, 'month')}${soFar(d.goals.monthly.soFar, 'month')}`} />
         <Row label="Yearly" value={pct(d.goals.yearly.rate)} sub={`${d.goals.yearly.completed} of ${d.goals.yearly.total} done`} last />
+      </Block>
+
+      <Group name="Overall" spaced />
+      <Block title="Across the app">
+        <Row label="Actions" value={d.overall ? num(d.overall.actions) : '—'} sub="items and goals crossed off, gym days, messages" />
+        <Row
+          label="Most active month"
+          value={d.overall?.mostActiveMonth ? monthName(d.overall.mostActiveMonth.month) : '—'}
+          sub={d.overall?.mostActiveMonth ? plural(d.overall.mostActiveMonth.activeDays, 'active day') : undefined}
+          last
+        />
+      </Block>
+      <Block title="Days">
+        <Row label="Perfect days" value={num(d.perfectDays)} sub="every item of the day crossed off" />
+        <Row label="Missed days" value={num(d.missedDays)} sub="no action at all" />
+        <Row label="Consistency" value={pct(d.consistency)} sub={`${num(d.actionDays)} of ${num(d.countedDays)} days with an action`} last />
       </Block>
 
       {d.gym ? (
@@ -169,6 +167,8 @@ const YearStats: React.FC<{ data: ArchivedYearData; live?: LiveExtras }> = ({ da
           </Block>
         </>
       ) : null}
+
+      {live ? <Lifetime l={live.lifetime} /> : null}
     </View>
   );
 };
@@ -176,7 +176,7 @@ const YearStats: React.FC<{ data: ArchivedYearData; live?: LiveExtras }> = ({ da
 // All-time numbers — the Stats tab only; a saved year never has these.
 const Lifetime = ({ l }: { l: LiveExtras['lifetime'] }) => (
   <>
-    <Group name="Lifetime" centered />
+    <Group name="Lifetime" spaced />
     <Block title="Since you joined">
       <Row
         label="Lifetime actions"

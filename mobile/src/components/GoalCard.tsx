@@ -131,7 +131,7 @@ const GoalCard: React.FC<Props> = ({
         </Svg>
       </View>
 
-      {/* Centered script title; progress bar with its % at the end, and
+      {/* Centered title; progress bar with its % at the end, and
           "Day x of y · … left" underneath. The whole header folds the card. */}
       <Pressable
         onPress={onToggleExpanded}
@@ -280,12 +280,11 @@ const styles = StyleSheet.create({
     right: 0,
     height: 110,
   },
-  // Built-in iOS script face; the bold cut reads better on dark.
+  // Plain system font (was a script face).
   title: {
-    fontFamily: 'Snell Roundhand',
     fontWeight: '700',
-    fontSize: 27.7, // 26 + 6.5%
-    lineHeight: 36,
+    fontSize: 22,
+    lineHeight: 28,
     color: '#F2F2F2',
     textAlign: 'center',
   },

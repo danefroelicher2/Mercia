@@ -38,6 +38,7 @@ import { STORAGE_KEYS } from '../constants/config';
 import SideDrawer from '../components/SideDrawer';
 import NotificationTapHandler from '../components/NotificationTapHandler';
 import { DrawerProvider } from '../context/DrawerContext';
+import { getDefaultStartup, StartupChoice } from '../services/startupPreference';
 
 // Root stack param list (tabs + paywall modal)
 export type MainRootStackParamList = {
@@ -320,16 +321,27 @@ const MainTabs: React.FC = () => {
   // Debug render log
   console.log('[MainNavigator] render — isSubscribed:', isSubscribed, '| isLoadingSubscription:', isLoadingSubscription, '| hasConsent:', hasConsent, '| isLoadingConsent:', isLoadingConsent, '| isLocked:', isLocked);
 
+  // Settings > Default startup: open straight into Routine, Gym or Streaks
+  // (all on the Routine tab) instead of Home. Read once before the tabs
+  // mount, since the tab navigator only honours its first route at mount.
+  const [startup, setStartup] = useState<StartupChoice | undefined>(undefined);
+  useEffect(() => {
+    getDefaultStartup().then(setStartup);
+  }, []);
+
   // The side drawer's items (Routine / Gym / Streaks) live on the Routine tab.
   const showRoutineTab = useCallback(() => {
     rootNavigation.navigate('Tabs', { screen: 'Routine' } as never);
   }, [rootNavigation]);
 
+  if (startup === undefined) return <View style={styles.startupBlank} />;
+
   return (
-    <DrawerProvider onShowRoutineTab={showRoutineTab}>
+    <DrawerProvider onShowRoutineTab={showRoutineTab} initialSection={startup ?? 'routine'}>
     <NotificationTapHandler />
     <SideDrawer>
     <Tab.Navigator
+      initialRouteName={startup ? 'Routine' : 'MerciaTab'}
       screenOptions={{
         headerShown: false,
         tabBarShowLabel: false,
@@ -461,6 +473,10 @@ const MainNavigator: React.FC = () => {
 };
 
 const styles = StyleSheet.create({
+  startupBlank: {
+    flex: 1,
+    backgroundColor: '#0D0D0D',
+  },
   iconWrapper: {
     position: 'relative',
     alignItems: 'center',

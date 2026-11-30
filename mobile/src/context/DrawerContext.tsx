@@ -31,9 +31,11 @@ export const DrawerProvider: React.FC<{
   children: React.ReactNode;
   // Switches the bottom tabs to Routine; supplied by the tab host.
   onShowRoutineTab: () => void;
-}> = ({ children, onShowRoutineTab }) => {
+  // Section shown first (Settings > Default startup); Routine otherwise.
+  initialSection?: DrawerSection;
+}> = ({ children, onShowRoutineTab, initialSection = 'routine' }) => {
   const [isOpen, setIsOpen] = useState(false);
-  const [section, setSection] = useState<DrawerSection>('routine');
+  const [section, setSection] = useState<DrawerSection>(initialSection);
   // Filled in by SideDrawer, which owns the animation.
   const drag = useRef<DrawerDrag>({ begin: () => false, update: () => {}, end: () => {} });
 

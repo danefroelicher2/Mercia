@@ -24,8 +24,8 @@ import { useTimeOfDayAccent } from '../hooks/useTimeOfDayAccent';
 import { textOnColor, withAlpha } from '../utils/timeOfDay';
 
 // Streaks: clocks you name and start, which count until you stop them.
-// Layout (the "ledger"): the longest-running streak up top, then every
-// running streak as a row with its live days + clock, then past runs.
+// Layout: Current (every running streak as a card with its live days +
+// clock, longest first), then History (stopped streaks: hold to restart or delete).
 // Names are the user's own words — nothing is ever suggested.
 
 
@@ -77,7 +77,7 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState('');
   const [held, setHeld] = useState<Streak | null>(null);
-  // A stopped streak (all its runs) held in Past → delete sheet.
+  // A stopped streak (all its runs) held in History → restart / delete sheet.
   const [heldPast, setHeldPast] = useState<Streak[] | null>(null);
   // A streak's own page (by name).
   const [detailName, setDetailName] = useState<string | null>(null);
@@ -162,6 +162,33 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
     load();
   };
 
+  // Restart a stopped streak: a fresh run under the same name, so it moves
+  // back to Current and its old runs (and best) stay in its history.
+  const restartPast = async (runs: Streak[]) => {
+    setHeldPast(null);
+    const name = runs[0].name;
+    try {
+      await api.post('/api/streaks', { name });
+    } catch (error) {
+      console.error('[Streaks] restart failed:', error);
+      Alert.alert("Couldn't restart", `"${name}" wasn't restarted. Check your connection and try again.`);
+    }
+    load();
+  };
+
+  const confirmDeletePast = (runs: Streak[]) => {
+    setHeldPast(null);
+    // Let the sheet finish closing first, or iOS drops the alert.
+    setTimeout(() => Alert.alert(
+      `Delete “${runs[0].name}”?`,
+      `Removes ${runs.length === 1 ? 'this run' : `all ${runs.length} runs`} from your history. This can't be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => deletePast(runs) },
+      ],
+    ), 400);
+  };
+
   const confirmDelete = (streak: Streak) => {
     const fromSheet = held !== null;
     setHeld(null);
@@ -180,7 +207,6 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
 
   // Longest running first.
   const running = [...active].sort((a, b) => Date.parse(a.started_at) - Date.parse(b.started_at));
-  const top = running[0];
 
 
   // Past, one row per streak that isn't running now (its latest run).
@@ -284,35 +310,9 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
           </>
         ) : (
           <>
-            {/* Longest running */}
-            {(() => {
-              const e = elapsed(top.started_at, null, now);
-              return (
-                <Pressable onPress={() => setDetailName(top.name)} onLongPress={() => setHeld(top)} delayLongPress={350} style={({ pressed }) => [styles.hero, t.hero, pressed && styles.pressed]}>
-                  <Text style={[styles.heroLabel, t.text]}>LONGEST RUNNING</Text>
-                  <Text style={styles.heroName} numberOfLines={1}>{top.name}</Text>
-                  <Text style={styles.heroDays}>
-                    {decimalDays(e.total)} <Text style={[styles.heroDaysUnit, t.soft]}>days</Text>
-                  </Text>
-                  <Text style={styles.heroCompare}>since {shortDate(top.started_at)}</Text>
-                </Pressable>
-              );
-            })()}
-
-            {running.length === 1 ? (
-              <View style={[styles.dashed, styles.dashedSmall]}>
-                <Text style={styles.dashedText}>Keeping anything else going?</Text>
-                <Pressable onPress={openAdd} style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}>
-                  <Text style={styles.secondaryText}>+ New streak</Text>
-                </Pressable>
-              </View>
-            ) : (
-              <>
-                <Text style={styles.section}>CURRENT · {running.length}</Text>
-                <View style={styles.cards}>{running.map(renderCard)}</View>
-              </>
-            )}
-            <Text style={styles.hint}>Tap a streak to see its history · hold to stop or restart</Text>
+            <Text style={styles.section}>CURRENT · {running.length}</Text>
+            <View style={styles.cards}>{running.map(renderCard)}</View>
+            <Text style={styles.hint}>Tap a streak to see its history · hold to stop, restart or delete</Text>
           </>
         )}
 
@@ -397,7 +397,7 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
         </KeyboardAvoidingView>
       </Modal>
 
-      {/* Delete a stopped streak */}
+      {/* Restart or delete a stopped streak */}
       <Modal visible={heldPast !== null} transparent animationType="slide" onRequestClose={() => setHeldPast(null)}>
         <View style={styles.modalRoot}>
           <Pressable style={styles.scrim} onPress={() => setHeldPast(null)} />
@@ -405,12 +405,16 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
             <View style={styles.sheet}>
               <View style={styles.grab} />
               <View style={styles.stopHead}>
-                <Text style={styles.stopTitle}>Delete “{heldPast[0].name}”?</Text>
+                <Flame size={30} color={accent} />
+                <Text style={styles.stopTitle}>“{heldPast[0].name}”</Text>
                 <Text style={styles.stopText}>
-                  Removes {heldPast.length === 1 ? 'this run' : `all ${heldPast.length} runs`} from your history. This can't be undone.
+                  Stopped {shortDate(heldPast[0].ended_at!)}. Restart it to start a fresh run from now — your history and best are kept.
                 </Text>
               </View>
-              <Pressable onPress={() => deletePast(heldPast)} style={({ pressed }) => [styles.danger, pressed && styles.pressed]}>
+              <Pressable onPress={() => restartPast(heldPast)} style={({ pressed }) => [styles.primary, t.primary, pressed && styles.pressed]}>
+                <Text style={[styles.primaryText, t.primaryText]}>Restart from now</Text>
+              </Pressable>
+              <Pressable onPress={() => confirmDeletePast(heldPast)} style={({ pressed }) => [styles.danger, pressed && styles.pressed]}>
                 <Text style={styles.dangerText}>Delete</Text>
               </Pressable>
             </View>
@@ -458,7 +462,6 @@ const makeThemedStyles = (accent: string) =>
     text: { color: accent },
     soft: { color: withAlpha(accent, 0.75) },
     rowIcon: { backgroundColor: withAlpha(accent, 0.12) },
-    hero: { backgroundColor: withAlpha(accent, 0.08), borderColor: withAlpha(accent, 0.28) },
     input: { borderColor: accent },
   });
 
@@ -480,7 +483,6 @@ const styles = StyleSheet.create({
     gap: 10,
     marginTop: 8,
   },
-  dashedSmall: { paddingVertical: 16, marginTop: 0 },
   dashedTitle: { fontSize: 19, fontWeight: '800', color: '#F2F2F2' },
   dashedText: { fontSize: 14, color: '#9A9A9A', textAlign: 'center', lineHeight: 20 },
 
@@ -523,17 +525,6 @@ const styles = StyleSheet.create({
   rowDays: { fontSize: 20, fontWeight: '800', color: '#FFFFFF', fontVariant: ['tabular-nums'] },
   rowClock: { fontSize: 12, color: '#8A8A8A', fontVariant: ['tabular-nums'] },
 
-  hero: {
-    borderRadius: 22,
-    padding: 18,
-    borderWidth: 1,
-    gap: 2,
-  },
-  heroLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 1.3, },
-  heroName: { fontSize: 17, fontWeight: '700', color: '#F2F2F2', marginTop: 2 },
-  heroDays: { fontSize: 44, fontWeight: '800', color: '#FFFFFF', letterSpacing: -1, fontVariant: ['tabular-nums'] },
-  heroDaysUnit: { fontSize: 22, fontWeight: '700', },
-  heroCompare: { fontSize: 13, color: '#9A9A9A', marginTop: 8 },
   cards: { gap: 10 },
   history: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: '#262626' },
   historyRow: { flexDirection: 'row', alignItems: 'center', paddingVertical: 14, paddingHorizontal: 4 },
