@@ -9,6 +9,7 @@ import {
   Alert,
   RefreshControl,
   LayoutAnimation,
+  Keyboard,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
@@ -21,6 +22,7 @@ import TodayTimeBlocks, { CreateTaskInput, TaskChanges } from '../components/Tod
 import ActionMenu, { ActionMenuItem } from '../components/ActionMenu';
 import RoutineSettingsSheet from '../components/RoutineSettingsSheet';
 import GoalCard from '../components/GoalCard';
+import NotepadCard from '../components/NotepadCard';
 import { parseCountSuffix, textOnColor, withAlpha } from '../utils/timeOfDay';
 
 type GoalType = 'weekly' | 'monthly' | 'yearly';
@@ -175,6 +177,51 @@ const RoutineScreen: React.FC = () => {
   // Notepad
   const [notepadContent, setNotepadContent] = useState('');
   const notepadSaveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Notepad: keep the cursor in view while typing, like Notes. The notepad
+  // grows inside this page's scroll view, which iOS never scrolls to the
+  // cursor, so the page does it: NotepadCard reports the cursor's line, and
+  // if that line is under the keyboard (or above the top) the page scrolls.
+  const pageScroll = useRef<ScrollView>(null);
+  const pageScrollY = useRef(0);
+  const pageHeight = useRef(0);
+  const keyboardOverlap = useRef(0); // how much of the page the keyboard covers
+  const notepadFocused = useRef(false);
+  const notepadCaret = useRef<{ top: number; bottom: number } | null>(null);
+
+  const keepCaretVisible = useCallback(() => {
+    const caret = notepadCaret.current;
+    if (!notepadFocused.current || !caret || !pageScroll.current) return;
+    const margin = 34; // a line and a bit of room, as Notes leaves
+    const visible = pageHeight.current - keyboardOverlap.current;
+    if (visible <= 0) return;
+    let target: number | null = null;
+    if (caret.bottom + margin > pageScrollY.current + visible) target = caret.bottom + margin - visible;
+    else if (caret.top - margin < pageScrollY.current) target = Math.max(0, caret.top - margin);
+    if (target === null) return;
+    pageScrollY.current = target;
+    pageScroll.current.scrollTo({ y: target, animated: true });
+  }, []);
+
+  const onNotepadCaret = useCallback((top: number, bottom: number) => {
+    notepadCaret.current = { top, bottom };
+    keepCaretVisible();
+  }, [keepCaretVisible]);
+
+  // Where the keyboard's top edge is against the page.
+  useEffect(() => {
+    const measure = (keyboardTop: number) => {
+      // ScrollView's type omits it, but the native view has measureInWindow.
+      (pageScroll.current as unknown as View | null)?.measureInWindow((_x: number, y: number, _w: number, h: number) => {
+        keyboardOverlap.current = Math.max(0, y + h - keyboardTop);
+        keepCaretVisible();
+      });
+    };
+    const shown = Keyboard.addListener('keyboardDidShow', e => measure(e.endCoordinates.screenY));
+    const changed = Keyboard.addListener('keyboardDidChangeFrame', e => measure(e.endCoordinates.screenY));
+    const hidden = Keyboard.addListener('keyboardDidHide', () => { keyboardOverlap.current = 0; });
+    return () => { shown.remove(); changed.remove(); hidden.remove(); };
+  }, [keepCaretVisible]);
   const tickingGoalIds = useRef<Set<string>>(new Set());
   // Per-task queue of check-off taps waiting on the server.
   const tickChains = useRef<Map<string, Promise<void>>>(new Map());
@@ -1072,6 +1119,10 @@ const RoutineScreen: React.FC = () => {
           {renderWeekNavigator()}
 
           <ScrollView
+        ref={pageScroll}
+        onScroll={e => { pageScrollY.current = e.nativeEvent.contentOffset.y; }}
+        scrollEventThrottle={16}
+        onLayout={e => { pageHeight.current = e.nativeEvent.layout.height; }}
         contentContainerStyle={[styles.scrollContent, multiSelect && { paddingBottom: 96 }]}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="interactive"
@@ -1110,19 +1161,15 @@ const RoutineScreen: React.FC = () => {
 
         {/* Notepad */}
         {showNotepad && (
-          <View style={styles.notepadCard}>
-            <Text style={styles.notepadLabel}>Notepad</Text>
-            <TextInput
-              style={styles.notepadInput}
-              value={notepadContent}
-              onChangeText={handleNotepadChange}
-              placeholder="Write anything..."
-              placeholderTextColor={colors.textTertiary}
-              multiline
-              textAlignVertical="top"
-              maxLength={10000}
-            />
-          </View>
+          <NotepadCard
+            value={notepadContent}
+            onChangeText={handleNotepadChange}
+            placeholder="Write anything..."
+            placeholderTextColor={colors.textTertiary}
+            onCaret={onNotepadCaret}
+            onFocus={() => { notepadFocused.current = true; }}
+            onBlur={() => { notepadFocused.current = false; }}
+          />
         )}
 
         {/* Goals */}
@@ -1402,30 +1449,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  // Notepad
-  notepadCard: {
-    backgroundColor: '#161616',
-    borderRadius: 12,
-    padding: 16,
-    marginBottom: 12,
-    borderWidth: 1,
-    borderColor: '#232323',
-  },
-  notepadLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    letterSpacing: 0.8,
-    textTransform: 'uppercase',
-    color: '#666',
-    marginBottom: 10,
-  },
-  notepadInput: {
-    fontSize: 14,
-    color: '#E8E8E8',
-    minHeight: 100,
-    paddingVertical: 4,
-    lineHeight: 22,
-  },
 
 });
 
