@@ -12,6 +12,7 @@ import {
   Switch,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import ScreenHeader from '../components/ScreenHeader';
 import { useNavigation } from '@react-navigation/native';
 import Constants from 'expo-constants';
 import { useAuth } from '../context/AuthContext';
@@ -19,6 +20,18 @@ import { useSubscription } from '../context/SubscriptionContext';
 import api from '../services/api';
 import { colors, spacing } from '../constants/theme';
 import { getConsent, setConsent } from '../services/consentService';
+import { getDefaultStartup, setDefaultStartup, StartupChoice } from '../services/startupPreference';
+import { Ionicons } from '@expo/vector-icons';
+
+// Default startup choices: the side drawer's items, minus Search.
+const STARTUP_OPTIONS: { key: StartupChoice; label: string }[] = [
+  { key: null, label: 'None (Home)' },
+  { key: 'routine', label: 'Routine' },
+  { key: 'gym', label: 'Gym' },
+  { key: 'streaks', label: 'Streaks' },
+];
+const startupLabel = (choice: StartupChoice) =>
+  choice ? STARTUP_OPTIONS.find(o => o.key === choice)!.label : 'Not set';
 
 const ProfileScreen: React.FC = () => {
   const { user, logout } = useAuth();
@@ -42,6 +55,37 @@ const ProfileScreen: React.FC = () => {
   useEffect(() => {
     getConsent().then(setAiConsent);
   }, []);
+
+  // Default startup: saved value, the dropdown's pick, and whether it's open.
+  const [startupSaved, setStartupSaved] = useState<StartupChoice>(null);
+  const [startupDraft, setStartupDraft] = useState<StartupChoice>(null);
+  const [startupOpen, setStartupOpen] = useState(false);
+  const [savingStartup, setSavingStartup] = useState(false);
+
+  useEffect(() => {
+    getDefaultStartup().then(choice => {
+      setStartupSaved(choice);
+      setStartupDraft(choice);
+    });
+  }, []);
+
+  const toggleStartup = () => {
+    setStartupDraft(startupSaved);
+    setStartupOpen(open => !open);
+  };
+
+  const saveStartup = async () => {
+    setSavingStartup(true);
+    try {
+      await setDefaultStartup(startupDraft);
+      setStartupSaved(startupDraft);
+      setStartupOpen(false);
+    } catch {
+      Alert.alert('Could not save', 'Please try again.');
+    } finally {
+      setSavingStartup(false);
+    }
+  };
 
   const handleConsentToggle = async (value: boolean) => {
     if (!value) {
@@ -157,36 +201,14 @@ const ProfileScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.container}>
+      <ScreenHeader />
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.content}
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.header}>
-          <Text style={styles.title}>Profile</Text>
-        </View>
-
-        {/* Profile Card */}
-        <View style={styles.profileCard}>
-          <View style={styles.avatarContainer}>
-            <View style={styles.avatar}>
-              <Text style={styles.avatarText}>
-                {user?.email?.charAt(0).toUpperCase() || '?'}
-              </Text>
-            </View>
-          </View>
-
-          <View style={styles.infoContainer}>
-            <Text style={styles.label}>Email</Text>
-            <Text style={styles.value}>{user?.email || 'Unknown'}</Text>
-          </View>
-
-          {user?.username && (
-            <View style={styles.infoContainer}>
-              <Text style={styles.label}>Username</Text>
-              <Text style={styles.value}>{user.username}</Text>
-            </View>
-          )}
+          <Text style={styles.title}>Settings</Text>
         </View>
 
         {/* ACCOUNT SECTION */}
@@ -240,7 +262,7 @@ const ProfileScreen: React.FC = () => {
 
           {isSubscribed && (
             <TouchableOpacity
-              style={[styles.navRow, styles.navRowLast]}
+              style={styles.navRow}
               onPress={() => navigation.navigate('YearlyReviews')}
               activeOpacity={0.7}
             >
@@ -248,21 +270,13 @@ const ProfileScreen: React.FC = () => {
               <Text style={styles.navRowChevron}>›</Text>
             </TouchableOpacity>
           )}
-        </View>
 
-        {/* PREFERENCES SECTION */}
-        <View style={styles.sectionHeader}>
-          <View style={styles.sectionAccent} />
-          <Text style={styles.sectionTitle}>Preferences</Text>
-        </View>
-
-        <View style={styles.navGroup}>
           <TouchableOpacity
             style={[styles.navRow, styles.navRowLast]}
-            onPress={() => navigation.navigate('RoutinePreferences')}
+            onPress={() => navigation.navigate('StatsArchive')}
             activeOpacity={0.7}
           >
-            <Text style={styles.navRowLabel}>Routine Tab</Text>
+            <Text style={styles.navRowLabel}>Stats Archive</Text>
             <Text style={styles.navRowChevron}>›</Text>
           </TouchableOpacity>
         </View>
@@ -270,16 +284,84 @@ const ProfileScreen: React.FC = () => {
         {/* SETTINGS SECTION */}
         <View style={styles.sectionHeader}>
           <View style={styles.sectionAccent} />
-          <Text style={styles.sectionTitle}>Settings</Text>
+          <Text style={styles.sectionTitle}>Preferences</Text>
         </View>
 
         <View style={styles.navGroup}>
+          <TouchableOpacity
+            style={styles.navRow}
+            onPress={toggleStartup}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: startupOpen }}
+          >
+            <View style={styles.consentLabelContainer}>
+              <Text style={styles.navRowLabel}>Default startup</Text>
+              <Text style={styles.consentSubtitle}>Open the app straight into this screen</Text>
+            </View>
+            <Text style={styles.versionValue}>{startupLabel(startupSaved)}</Text>
+            <Ionicons
+              name={startupOpen ? 'chevron-up' : 'chevron-down'}
+              size={18}
+              color="#666"
+              style={styles.startupChevron}
+            />
+          </TouchableOpacity>
+
+          {startupOpen && (
+            <View style={styles.startupDropdown}>
+              {STARTUP_OPTIONS.map(option => {
+                const selected = option.key === startupDraft;
+                return (
+                  <TouchableOpacity
+                    key={option.label}
+                    style={styles.startupOption}
+                    onPress={() => setStartupDraft(option.key)}
+                    activeOpacity={0.7}
+                    accessibilityRole="radio"
+                    accessibilityState={{ selected }}
+                  >
+                    <Text style={[styles.startupOptionText, selected && styles.startupOptionSelected]}>
+                      {option.label}
+                    </Text>
+                    {selected && <Ionicons name="checkmark" size={18} color="#1D9E75" />}
+                  </TouchableOpacity>
+                );
+              })}
+              <View style={styles.startupActions}>
+                <TouchableOpacity style={styles.cancelButton} onPress={() => setStartupOpen(false)} disabled={savingStartup}>
+                  <Text style={styles.cancelButtonText}>Cancel</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.saveButton, (savingStartup || startupDraft === startupSaved) && styles.saveButtonDisabled]}
+                  onPress={saveStartup}
+                  disabled={savingStartup || startupDraft === startupSaved}
+                >
+                  {savingStartup ? (
+                    <ActivityIndicator color={colors.textPrimary} />
+                  ) : (
+                    <Text style={styles.saveButtonText}>Save</Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+
           <TouchableOpacity
             style={styles.navRow}
             onPress={() => navigation.navigate('NotificationSettings')}
             activeOpacity={0.7}
           >
             <Text style={styles.navRowLabel}>Notifications</Text>
+            <Text style={styles.navRowChevron}>›</Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={styles.navRow}
+            onPress={() => navigation.navigate('BlockedAccounts')}
+            activeOpacity={0.7}
+          >
+            <Text style={styles.navRowLabel}>Blocked accounts</Text>
             <Text style={styles.navRowChevron}>›</Text>
           </TouchableOpacity>
 
@@ -418,32 +500,6 @@ const styles = StyleSheet.create({
     color: '#E8E8E8',
   },
 
-  // Profile Card
-  profileCard: {
-    backgroundColor: '#161616',
-    borderRadius: 14,
-    padding: 20,
-    marginBottom: 20,
-    borderWidth: 1,
-    borderColor: '#232323',
-  },
-  avatarContainer: {
-    alignItems: 'center',
-    marginBottom: 20,
-  },
-  avatar: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: '#1D9E75',
-    justifyContent: 'center',
-    alignItems: 'center',
-  },
-  avatarText: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    color: '#FFFFFF',
-  },
   infoContainer: {
     marginBottom: 16,
   },
@@ -515,6 +571,38 @@ const styles = StyleSheet.create({
   versionValue: {
     fontSize: 15,
     color: '#888',
+  },
+  startupChevron: {
+    marginLeft: 8,
+  },
+  startupDropdown: {
+    backgroundColor: '#121212',
+    borderBottomWidth: 1,
+    borderBottomColor: '#232323',
+    paddingHorizontal: 16,
+    paddingBottom: 12,
+  },
+  startupOption: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: '#1E1E1E',
+  },
+  startupOptionText: {
+    fontSize: 15,
+    color: '#BBBBBB',
+  },
+  startupOptionSelected: {
+    color: '#FFFFFF',
+    fontWeight: '600',
+  },
+  startupActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 12,
+    marginTop: 12,
   },
   consentLabelContainer: {
     flex: 1,

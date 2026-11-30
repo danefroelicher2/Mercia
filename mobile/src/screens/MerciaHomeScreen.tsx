@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import ScreenHeader from '../components/ScreenHeader';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { BottomSheetModal } from '@gorhom/bottom-sheet';
 import { colors } from '../constants/theme';
@@ -15,6 +16,8 @@ import { useSubscription } from '../context/SubscriptionContext';
 import { getConsent } from '../services/consentService';
 import api from '../services/api';
 import { RoutineTask, RoutineGoal } from '../types/routine';
+import { TASK_SECTION_LABELS, TIME_OF_DAY_ORDER, getCurrentTimeOfDay, taskTimeOfDay, timeToMinutes } from '../utils/timeOfDay';
+import { useRoutinePreferences } from '../context/RoutinePreferencesContext';
 import { CreateDailyChatApiResponse } from '../types/chat';
 import HomeRings from '../components/HomeRings';
 import DailyChatSheet from '../components/DailyChatSheet';
@@ -159,6 +162,7 @@ const MerciaHomeScreen: React.FC = () => {
   const momentumRingSheetRef = useRef<React.ElementRef<typeof BottomSheetModal>>(null);
   const monthlyReviewSheetRef = useRef<React.ElementRef<typeof BottomSheetModal>>(null);
   const navigation = useNavigation<any>();
+  const { boundaries: routineBoundaries } = useRoutinePreferences();
 
   // ============================================
   // HOME EXTRAS STATE (streak / week strip / up next / monthly review)
@@ -454,8 +458,26 @@ const MerciaHomeScreen: React.FC = () => {
   // MAIN RENDER
   // ============================================
 
-  const upNextTasks = todayTasks.filter(t => !t.completed).slice(0, 2);
-  const upNextRemaining = todayTasks.filter(t => !t.completed).length;
+  // Current time block first, then the rest of the day, then anything
+  // still open from earlier blocks.
+  const nowIndex = TIME_OF_DAY_ORDER.indexOf(getCurrentTimeOfDay(new Date(), routineBoundaries));
+  // Anytime items come after every part of the day.
+  const blockRank = (t: RoutineTask) => {
+    const section = taskTimeOfDay(t);
+    return section === 'anytime' ? 3 : (TIME_OF_DAY_ORDER.indexOf(section) - nowIndex + 3) % 3;
+  };
+  const timeRank = (t: RoutineTask) => (t.scheduled_time ? timeToMinutes(t.scheduled_time) : 24 * 60);
+  const openTasks = todayTasks
+    .map((task, index) => ({ task, index }))
+    .filter(({ task }) => !task.completed)
+    .sort((a, b) =>
+      blockRank(a.task) - blockRank(b.task)
+      // within a block: timed items in clock order, then anytime items
+      || timeRank(a.task) - timeRank(b.task)
+      || a.index - b.index)
+    .map(({ task }) => task);
+  const upNextTasks = openTasks.slice(0, 2);
+  const upNextRemaining = openTasks.length;
   // Monthly review card only appears the first week of a new month, and only
   // when the prior month actually has logged data.
   const showMonthlyReview = monthlyReview != null && new Date().getDate() <= 7;
@@ -463,6 +485,7 @@ const MerciaHomeScreen: React.FC = () => {
 
   return (
     <SafeAreaView style={styles.container} edges={['top']}>
+      <ScreenHeader />
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
@@ -539,7 +562,9 @@ const MerciaHomeScreen: React.FC = () => {
         {/* Up Next — top unfinished tasks, completable in place */}
         {upNextTasks.length > 0 && (
           <View style={styles.upNextCard}>
-            <Text style={styles.upNextLabel}>UP NEXT</Text>
+            <Text style={styles.upNextLabel}>
+              UP NEXT · {TASK_SECTION_LABELS[taskTimeOfDay(upNextTasks[0])].toUpperCase()}
+            </Text>
             {upNextTasks.map(task => (
               <TouchableOpacity
                 key={task.id}

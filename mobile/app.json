@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mercia",
     "slug": "oasis-ai",
-    "version": "1.6.0",
+    "version": "2.1.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
@@ -26,12 +26,18 @@
             ]
           }
         ]
+      },
+      "appleTeamId": "9N735S4L4M",
+      "entitlements": {
+        "com.apple.security.application-groups": [
+          "group.com.oasisai.app"
+        ]
       }
     },
     "android": {
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#ffffff"
+        "backgroundColor": "#D9D4C7"
       },
       "package": "com.oasisai.app",
       "edgeToEdgeEnabled": true,
@@ -45,15 +51,25 @@
       "@react-native-google-signin/google-signin",
       "expo-notifications",
       [
+        "expo-image-picker",
+        {
+          "photosPermission": "Mercia uses your photo library so you can choose a profile picture.",
+          "cameraPermission": false,
+          "microphonePermission": false
+        }
+      ],
+      [
         "expo-build-properties",
         {
           "ios": {
-            "useModularHeaders": true
+            "useModularHeaders": true,
+            "deploymentTarget": "16.4"
           }
         }
       ],
       "./plugins/withGlobalModularHeaders",
-      "./plugins/withFollyPatch"
+      "./plugins/withFollyPatch",
+      "@bacons/apple-targets"
     ],
     "privacyPolicyUrl": "https://tranquil-marigold-3d7831.netlify.app",
     "extra": {

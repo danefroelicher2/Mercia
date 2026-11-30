@@ -3,6 +3,8 @@ import { AppState, AppStateStatus } from 'react-native';
 import { User, AuthContextType } from '../types';
 import * as authService from '../services/auth';
 import { pingHealth } from '../services/api';
+import { clearWidget } from '../services/widgetSync';
+import { unregisterPushToken } from '../services/notifications';
 
 // Create context with undefined default
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -42,12 +44,14 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
           } catch {
             // Token refresh failed, clear auth data
             await authService.logout();
+            clearWidget();
             setUser(null);
           }
         }
       } catch (error) {
         console.error('Error initializing auth:', error);
         await authService.logout();
+        clearWidget();
       } finally {
         setConnectingMessage('');
         setIsLoading(false);
@@ -97,9 +101,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   }, []);
 
   // Social login function
-  const socialLogin = useCallback(async (provider: 'google' | 'apple', idToken: string, nonce?: string) => {
+  const socialLogin = useCallback(async (provider: 'google' | 'apple', idToken: string, nonce?: string, fullName?: string) => {
     try {
-      const { user: socialUser } = await authService.socialLogin(provider, idToken, nonce);
+      const { user: socialUser } = await authService.socialLogin(provider, idToken, nonce, fullName);
       setUser(socialUser);
     } catch (error) {
       throw error;
@@ -109,7 +113,9 @@ export const AuthProvider: React.FC<AuthProviderProps> = ({ children }) => {
   // Logout function
   const logout = useCallback(async () => {
     try {
+      await unregisterPushToken(); // while still signed in
       await authService.logout();
+      clearWidget();
       setUser(null);
     } catch (error) {
       throw error;
