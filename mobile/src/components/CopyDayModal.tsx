@@ -5,7 +5,7 @@ import { DayOfWeek } from '../types/routine';
 import { textOnColor, withAlpha } from '../utils/timeOfDay';
 
 // "Copy [Monday ▾] to [Thursday ▾] [Friday ▾] …" — replaces each target day's
-// routine with an exact copy of the first (items, sections, times, counters,
+// Anytime list with an exact copy of the first (items, counters,
 // order). Choosing a target reveals another optional one, up to all six other
 // days. Save lights up once a source and at least one target are chosen, and
 // asks one last time.
@@ -81,8 +81,8 @@ const CopyDayModal: React.FC<Props> = ({ visible, accent, onClose, onDismissed, 
     const targets = listDays(toDays);
     Alert.alert(
       `Replace ${targets}?`,
-      `Everything currently on ${targets} will be replaced with ${label(fromDay)}'s routine — ` +
-        "every item, section and time.\n\nThis can't be undone.",
+      `Everything in Anytime on ${targets} will be replaced with ${label(fromDay)}'s list — ` +
+        "every item and counter.\n\nThis can't be undone.",
       [
         { text: 'Cancel', style: 'cancel' },
         {
@@ -176,7 +176,7 @@ const CopyDayModal: React.FC<Props> = ({ visible, accent, onClose, onDismissed, 
         <Pressable style={styles.card} onPress={() => setOpen(null)}>
           <ScrollView bounces={false} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <Text style={styles.title}>Copy a day</Text>
-          <Text style={styles.subtitle}>Every item, section and time, onto other days.</Text>
+          <Text style={styles.subtitle}>A day's Anytime list, onto other days.</Text>
 
           <Text style={styles.fieldLabel}>Copy</Text>
           {renderPicker('from')}

@@ -1,6 +1,6 @@
 import { getSupabase } from '../services/supabase';
 import { sendPush } from '../services/pushNotifications';
-import { addDays, validZone, weekdayOf } from '../lib/routineYear';
+import { addDays, validZone } from '../lib/routineYear';
 import { computeDayStreaks } from '../lib/dayStreaks';
 import { KINDS, Kind, Reminder, UserState, decide, localNow } from '../lib/notificationRules';
 
@@ -11,9 +11,6 @@ import { KINDS, Kind, Reminder, UserState, decide, localNow } from '../lib/notif
 // notification_log, so overlapping or repeated runs can never double-send.
 
 export const PREF_COLUMNS: Record<Kind, string> = {
-  morning_wrapup: 'morning_wrapup_enabled',
-  afternoon_wrapup: 'afternoon_wrapup_enabled',
-  night_check: 'night_check_enabled',
   streak_at_risk: 'streak_at_risk_enabled',
   last_call: 'last_call_enabled',
   fresh_start: 'fresh_start_enabled',
@@ -47,31 +44,17 @@ async function stateFor(userId: string, now: Date): Promise<{ state: UserState; 
   const today = local.date;
   const yesterday = addDays(today, -1);
 
-  const [prefsRes, tasksRes, doneRes, actionRes, activityRes, goalsRes, logRes] = await Promise.all([
+  const [prefsRes, actionRes, activityRes, goalsRes, logRes] = await Promise.all([
     sb.from('notification_preferences').select('*').eq('user_id', userId).maybeSingle(),
-    sb.from('routine_tasks').select('id, text, time_of_day, created_at, sort_order').eq('user_id', userId).eq('type', 'today').eq('day_of_week', weekdayOf(today)).order('sort_order', { ascending: true }),
-    sb.from('task_completion_history').select('task_id').eq('user_id', userId).eq('snapshot_date', today).eq('completed', true),
     sb.from('user_action_days').select('action_date').eq('user_id', userId).gte('action_date', addDays(today, -400)),
     sb.from('user_activity_log').select('activity_date').eq('user_id', userId).gte('activity_date', addDays(today, -400)),
     sb.from('routine_goals').select('type, completed').eq('user_id', userId).in('type', ['weekly', 'monthly']),
     sb.from('notification_log').select('kind').eq('user_id', userId).eq('local_date', today),
   ]);
-  for (const r of [prefsRes, tasksRes, doneRes, actionRes, activityRes, goalsRes, logRes]) if (r.error) throw r.error;
+  for (const r of [prefsRes, actionRes, activityRes, goalsRes, logRes]) if (r.error) throw r.error;
 
   // Everything on unless the user switched it off.
   const prefs = Object.fromEntries(KINDS.map(k => [k, prefsRes.data?.[PREF_COLUMNS[k]] !== false])) as Record<Kind, boolean>;
-
-  // Today's items not crossed off, per part of the day (items count from the day they were added).
-  const done = new Set((doneRes.data ?? []).map((r: any) => r.task_id));
-  const left: UserState['left'] = { morning: [], afternoon: [], night: [] };
-  for (const t of tasksRes.data ?? []) {
-    const added = new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(t.created_at));
-    if (added > today || done.has(t.id)) continue;
-    // Anytime items belong to no part of the day, so no part's reminder lists them.
-    if (t.time_of_day === 'anytime') continue;
-    const part = (['morning', 'afternoon', 'night'] as const).includes(t.time_of_day) ? (t.time_of_day as keyof UserState['left']) : 'morning';
-    left[part].push(t.text);
-  }
 
   // Streak: any action keeps it (same rule as the widget and Stats).
   const days = [...(actionRes.data ?? []).map((r: any) => r.action_date), ...(activityRes.data ?? []).map((r: any) => r.activity_date)];
@@ -88,7 +71,6 @@ async function stateFor(userId: string, now: Date): Promise<{ state: UserState; 
       afternoonStart: profile.afternoon_start ?? 720,
       nightStart: profile.night_start ?? 1080,
       prefs,
-      left,
       streak: s.currentStreak,
       activeToday: s.activeToday,
       endedLastNight,

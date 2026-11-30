@@ -30,9 +30,7 @@ const ProfileStatsTab: React.FC<{ year: ProfileYearStats; currentStreak: number;
       <Text style={styles.section}>{new Date().getFullYear()}</Text>
       <View style={styles.grid}>
         <Tile value={`${year.consistency}%`} label="Consistency" icon="pie-chart" color="#5DCAA5" />
-        <Tile value={String(year.perfectDays)} label="Perfect days" icon="sunny" color="#F2B544" />
         <Tile value={String(year.gymSessions)} label="Gym sessions" icon="barbell" color="#4FA3F7" />
-        <Tile value={year.tasksDone.toLocaleString('en-US')} label="Tasks done" icon="checkmark-done" color="#A77BF3" />
       </View>
 
       <Text style={styles.section}>WEEKLY XP</Text>
@@ -62,7 +60,6 @@ const ProfileStatsTab: React.FC<{ year: ProfileYearStats; currentStreak: number;
 
       <Text style={styles.section}>AT YOUR BEST</Text>
       <View style={styles.card}>
-        <Rhythm label="Part of day" value={year.bestPart.label} pct={year.bestPart.pct} />
         <Rhythm label="Day of week" value={year.bestWeekday.label} pct={year.bestWeekday.pct} />
         <Rhythm label="Month" value={year.bestMonth.label} pct={year.bestMonth.pct} last />
       </View>

@@ -3,14 +3,15 @@
 // follow their own Afternoon/Night starts.
 //
 //  #  kind              fires at                         only if
-//  1  morning_wrapup    1h before Afternoon starts       morning items left today
-//  2  afternoon_wrapup  1h before Night starts           afternoon items left today
-//  3  night_check       2h after Night starts            night items left today
-//  4  streak_at_risk    when Night starts                streak ≥ 1, nothing done today
-//  5  last_call         11 PM                            streak ≥ 3, nothing done today
-//  6  fresh_start       9 AM                             a 2+ day streak ended last night
-//  7  weekly_goals      Sunday, when Afternoon starts    weekly goals left
-//  8  monthly_goals     3 days before month end, same    monthly goals left
+//  1  streak_at_risk    when Night starts                streak ≥ 1, nothing done today
+//  2  last_call         11 PM                            streak ≥ 3, nothing done today
+//  3  fresh_start       9 AM                             a 2+ day streak ended last night
+//  4  weekly_goals      Sunday, when Afternoon starts    weekly goals left
+//  5  monthly_goals     3 days before month end, same    monthly goals left
+//
+// (The Morning/Afternoon/Night item reminders were removed with the daily
+// Routine items, 2026-11-29. Their preference columns still exist and older
+// apps can still save them; nothing reads them.)
 //
 // Everywhere: at most 3 a day, nothing midnight–7 AM, nothing while the user
 // was just in the app (last 15 min), each at most once per day, and never
@@ -18,9 +19,6 @@
 // time, so a missed 15-minute run still sends it.
 
 export const KINDS = [
-  'morning_wrapup',
-  'afternoon_wrapup',
-  'night_check',
   'streak_at_risk',
   'last_call',
   'fresh_start',
@@ -30,7 +28,7 @@ export const KINDS = [
 export type Kind = (typeof KINDS)[number];
 
 // When two are due at once, the more urgent goes first.
-const PRIORITY: Kind[] = ['last_call', 'streak_at_risk', 'night_check', 'afternoon_wrapup', 'morning_wrapup', 'weekly_goals', 'monthly_goals', 'fresh_start'];
+const PRIORITY: Kind[] = ['last_call', 'streak_at_risk', 'weekly_goals', 'monthly_goals', 'fresh_start'];
 
 export const DAILY_CAP = 3;
 export const QUIET_UNTIL = 7 * 60;
@@ -41,9 +39,6 @@ export interface UserState {
   afternoonStart: number; // minutes after midnight
   nightStart: number;
   prefs: Record<Kind, boolean>;
-  // Names of today's items not crossed off yet, per part of the day (empty
-  // when nothing is planned or everything is done).
-  left: { morning: string[]; afternoon: string[]; night: string[] };
   streak: number; // current streak (through yesterday if nothing done today yet)
   activeToday: boolean;
   endedLastNight: number; // length of a streak that broke at midnight, else 0
@@ -75,9 +70,6 @@ export function fireMinute(kind: Kind, s: Pick<UserState, 'afternoonStart' | 'ni
   const n = s.nightStart;
   const day = Number(now.date.slice(8, 10));
   switch (kind) {
-    case 'morning_wrapup': return a - 60;
-    case 'afternoon_wrapup': return n - 60;
-    case 'night_check': return Math.min(n + 120, LATEST);
     case 'streak_at_risk': return n;
     case 'last_call': return Math.min(Math.max(23 * 60, n + 30), LATEST);
     case 'fresh_start': return 9 * 60;
@@ -86,33 +78,11 @@ export function fireMinute(kind: Kind, s: Pick<UserState, 'afternoonStart' | 'ni
   }
 }
 
-function clock(minutes: number): string {
-  const h = Math.floor(minutes / 60) % 24;
-  const m = minutes % 60;
-  return `${h % 12 === 0 ? 12 : h % 12}${m ? `:${String(m).padStart(2, '0')}` : ''} ${h < 12 ? 'AM' : 'PM'}`;
-}
-
-function listNames(names: string[]): string {
-  const shown = names.slice(0, 2).join(', ');
-  return names.length > 2 ? `${shown}, +${names.length - 2}` : shown;
-}
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 /** The reminder if it applies right now (ignoring timing, cap and prefs), else null. */
 export function build(kind: Kind, s: UserState, now: LocalNow): Reminder | null {
   switch (kind) {
-    case 'morning_wrapup': {
-      const l = s.left.morning;
-      return l.length ? { kind, screen: 'routine', body: `${plural(l.length, 'morning item')} left: ${listNames(l)}. Afternoon starts at ${clock(s.afternoonStart)}.` } : null;
-    }
-    case 'afternoon_wrapup': {
-      const l = s.left.afternoon;
-      return l.length ? { kind, screen: 'routine', body: `${plural(l.length, 'afternoon item')} left: ${listNames(l)}. Night starts at ${clock(s.nightStart)}.` } : null;
-    }
-    case 'night_check': {
-      const l = s.left.night;
-      return l.length ? { kind, screen: 'routine', body: `Night routine: ${plural(l.length, 'item')} to go: ${listNames(l)}.` } : null;
-    }
     case 'streak_at_risk':
       return s.streak >= 1 && !s.activeToday
         ? { kind, screen: 'home', body: `Your ${s.streak}-day streak ends at midnight. Do anything in Mercia to keep it.` }

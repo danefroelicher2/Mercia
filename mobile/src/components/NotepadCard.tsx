@@ -13,6 +13,10 @@ import { NativeSyntheticEvent, StyleSheet, Text, TextInput, TextLayoutEventData,
 //     the page, go to `onCaret` in page (scroll content) coordinates.
 
 interface Props {
+  // Card heading; "Notepad" unless given.
+  label?: string;
+  // Smallest height of the writing area when there's little text.
+  minHeight?: number;
   value: string;
   onChangeText: (text: string) => void;
   placeholder: string;
@@ -23,7 +27,7 @@ interface Props {
   onBlur?: () => void;
 }
 
-const NotepadCard: React.FC<Props> = ({ value, onChangeText, placeholder, placeholderTextColor, onCaret, onFocus, onBlur }) => {
+const NotepadCard: React.FC<Props> = ({ label = 'Notepad', minHeight = 100, value, onChangeText, placeholder, placeholderTextColor, onCaret, onFocus, onBlur }) => {
   const cardY = useRef(0);
   const inputY = useRef(0);
   const focused = useRef(false);
@@ -44,10 +48,10 @@ const NotepadCard: React.FC<Props> = ({ value, onChangeText, placeholder, placeh
 
   return (
     <View style={styles.card} onLayout={e => { cardY.current = e.nativeEvent.layout.y; }}>
-      <Text style={styles.label}>Notepad</Text>
+      <Text style={styles.label}>{label}</Text>
       <View onLayout={e => { inputY.current = e.nativeEvent.layout.y; setWidth(e.nativeEvent.layout.width); }}>
         <TextInput
-          style={styles.input}
+          style={[styles.input, { minHeight }]}
           value={value}
           onChangeText={onChangeText}
           onSelectionChange={e => setCaretAt(e.nativeEvent.selection.end)}

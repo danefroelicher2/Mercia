@@ -4,7 +4,7 @@ import { authenticateToken } from '../middleware/auth';
 import { validate } from '../middleware/validation';
 import { getStorage } from '../services/merciaCore';
 import { getSupabase } from '../services/supabase';
-import { adjustDay, ensureDaysClosed, recountGoalPoints, removeOneActivity } from '../lib/routineYear';
+import { addDays, adjustDay, ensureDaysClosed, localDate, recountGoalPoints, removeOneActivity, validZone, weekdayOf, WEEKDAYS } from '../lib/routineYear';
 
 const notepadSchema = z.object({
   content: z.string().max(10000),
@@ -22,6 +22,24 @@ router.use(async (req: Request, _res: Response, next) => {
   if (req.method !== 'GET' && req.user) {
     await ensureDaysClosed(req.user.id, req.header('x-timezone') ?? undefined).catch(err =>
       console.error('[Routine] ensureDaysClosed failed:', err));
+  }
+  next();
+});
+
+// Anytime ticks last until the user's own Sunday→Monday midnight. Before any
+// task request, start a new week if this request comes from one: every item
+// is unticked once (start_task_week moves the account's marker and unticks in
+// one statement, so overlapping requests can't reset twice).
+router.use('/tasks', async (req: Request, _res: Response, next) => {
+  if (req.user) {
+    try {
+      const today = localDate(new Date(), validZone(req.header('x-timezone')));
+      const monday = addDays(today, -WEEKDAYS.indexOf(weekdayOf(today)));
+      const { error } = await getSupabase().schema('mercia').rpc('start_task_week', { p_user: req.user.id, p_monday: monday });
+      if (error) throw error;
+    } catch (err) {
+      console.error('[Routine] start_task_week failed:', err);
+    }
   }
   next();
 });
@@ -436,13 +454,15 @@ router.post(
 
 /**
  * POST /api/routine/clear
- * Wipe the Routine tab: all tasks on every day, all goals, and the notepad.
+ * Wipe the Routine tab: all tasks on every day, all goals, and the notepads.
  * Completion history (stats, streaks, yearly reviews) is kept. Gym untouched.
  */
 router.post('/clear', async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = req.user!.id;
     await getStorage().clearRoutine(userId);
+    const { error } = await getSupabase().schema('mercia').from('routine_day_notes').delete().eq('user_id', userId);
+    if (error) throw error;
     res.json({ success: true });
   } catch (error: any) {
     res.status(500).json({ success: false, error: error.message });
@@ -907,6 +927,87 @@ router.put(
     }
   }
 );
+
+// ============================================
+// DAY NOTES — one notepad per day of the current week
+// ============================================
+// The Routine tab's notepad belongs to the day picked in its week calendar.
+// A new week starts empty: loading a week deletes every note from before its
+// Monday. Dates are the user's local calendar dates (YYYY-MM-DD), sent by the
+// app. (The old single notepad above stays for 2.0/2.1 apps.)
+
+const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
+const dayNoteSchema = z.object({ content: z.string().max(10000) });
+
+// A week start the app could really send: a Monday within 8 days of now.
+// Stops a bad clock from deleting notes it shouldn't.
+function plausibleWeekStart(date: string): boolean {
+  const d = new Date(`${date}T12:00:00Z`);
+  if (Number.isNaN(d.getTime()) || d.getUTCDay() !== 1) return false;
+  return Math.abs(d.getTime() - Date.now()) <= 8 * 86400_000;
+}
+
+function addDaysIso(date: string, days: number): string {
+  const d = new Date(`${date}T12:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/**
+ * GET /api/routine/day-notes?weekStart=YYYY-MM-DD
+ * This week's notes as { "YYYY-MM-DD": content }. Deletes older weeks' notes.
+ */
+router.get('/day-notes', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = req.user!.id;
+    const weekStart = String(req.query.weekStart ?? '');
+    if (!isoDate.safeParse(weekStart).success || !plausibleWeekStart(weekStart)) {
+      res.status(400).json({ success: false, error: 'weekStart must be this week\'s Monday (YYYY-MM-DD)' });
+      return;
+    }
+    const sb = getSupabase().schema('mercia');
+    const { error: delError } = await sb.from('routine_day_notes').delete().eq('user_id', userId).lt('note_date', weekStart);
+    if (delError) throw delError;
+    const { data, error } = await sb
+      .from('routine_day_notes')
+      .select('note_date, content')
+      .eq('user_id', userId)
+      .gte('note_date', weekStart)
+      .lte('note_date', addDaysIso(weekStart, 6));
+    if (error) throw error;
+    const notes: Record<string, string> = {};
+    for (const row of data ?? []) notes[row.note_date] = row.content;
+    res.json({ success: true, data: notes });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
+
+/**
+ * PUT /api/routine/day-notes/:date
+ * Save one day's note. Empty text removes it.
+ */
+router.put('/day-notes/:date', validate(dayNoteSchema), async (req: Request, res: Response): Promise<void> => {
+  try {
+    const userId = req.user!.id;
+    const date = req.params.date;
+    if (!isoDate.safeParse(date).success) {
+      res.status(400).json({ success: false, error: 'date must be YYYY-MM-DD' });
+      return;
+    }
+    const { content } = req.body as { content: string };
+    const sb = getSupabase().schema('mercia');
+    const { error } = content.length === 0
+      ? await sb.from('routine_day_notes').delete().eq('user_id', userId).eq('note_date', date)
+      : await sb
+          .from('routine_day_notes')
+          .upsert({ user_id: userId, note_date: date, content, updated_at: new Date().toISOString() }, { onConflict: 'user_id,note_date' });
+    if (error) throw error;
+    res.json({ success: true });
+  } catch (error: any) {
+    res.status(500).json({ success: false, error: error.message });
+  }
+});
 
 // ============================================
 // SUMMARY DATA ENDPOINT

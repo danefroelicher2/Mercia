@@ -4,7 +4,6 @@ import {
   Text,
   ScrollView,
   TouchableOpacity,
-  TextInput,
   StyleSheet,
   Alert,
   RefreshControl,
@@ -17,12 +16,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAuth } from '../context/AuthContext';
 import { useRoutinePreferences } from '../context/RoutinePreferencesContext';
 import api from '../services/api';
-import { RoutineTask, RoutineGoal, DayOfWeek } from '../types/routine';
-import TodayTimeBlocks, { CreateTaskInput, TaskChanges } from '../components/TodayTimeBlocks';
+import { RoutineGoal, RoutineTask, DayOfWeek } from '../types/routine';
 import ActionMenu, { ActionMenuItem } from '../components/ActionMenu';
 import RoutineSettingsSheet from '../components/RoutineSettingsSheet';
 import GoalCard from '../components/GoalCard';
 import NotepadCard from '../components/NotepadCard';
+import AnytimeCard from '../components/AnytimeCard';
 import { parseCountSuffix, textOnColor, withAlpha } from '../utils/timeOfDay';
 
 type GoalType = 'weekly' | 'monthly' | 'yearly';
@@ -74,11 +73,6 @@ const DAY_NAMES: Record<DayOfWeek, string> = {
   sunday: 'Sunday',
 };
 
-const todayDayOfWeek = (): DayOfWeek => {
-  const day = new Date().getDay();
-  return DAYS[day === 0 ? 6 : day - 1];
-};
-
 // "Wednesday, Sep 23" for a day of the current week.
 const headerDateLabel = (day: DayOfWeek): string => {
   const [y, m, d] = getCalendarDateForDay(day).split('-').map(Number);
@@ -95,7 +89,7 @@ const DEFAULT_GOAL_EXPANDED: Record<GoalType, boolean> = { weekly: true, monthly
 const RoutineScreen: React.FC = () => {
   const { user } = useAuth();
   const prefs = useRoutinePreferences();
-  const { showWeekly, showMonthly, showYearly, showNotepad, boundaries } = prefs;
+  const { showWeekly, showMonthly, showYearly, showNotepad, showLongTermNotepad } = prefs;
 
   // Drawer state
   // Routine / Gym / Streaks, picked from the app-wide side drawer.
@@ -108,10 +102,18 @@ const RoutineScreen: React.FC = () => {
   const themed = useMemo(() => makeThemedStyles(accent), [accent]);
 
   // State
+  // The week calendar's picked day (shown in the header); today on focus.
   const [selectedDay, setSelectedDay] = useState<DayOfWeek>('monday');
   const selectedDayRef = useRef(selectedDay);
-  useEffect(() => { selectedDayRef.current = selectedDay; }, [selectedDay]);
+  selectedDayRef.current = selectedDay;
+  // Anytime items for the picked day (no times; tap to tick, x3 counters).
   const [tasks, setTasks] = useState<RoutineTask[]>([]);
+  const [editingTaskId, setEditingTaskId] = useState<string | null>(null);
+  // Items typed in before the server answered: client id → server id.
+  const pendingTaskIds = useRef<Map<string, Promise<string | null>>>(new Map());
+  // Per-item queue of ticks waiting on the server (never dropped, in order).
+  const tickChains = useRef<Map<string, Promise<void>>>(new Map());
+  const queuedTicks = useRef<Map<string, number>>(new Map());
   const [weeklyGoals, setWeeklyGoals] = useState<RoutineGoal[]>([]);
   const [monthlyGoals, setMonthlyGoals] = useState<RoutineGoal[]>([]);
   const [yearlyGoals, setYearlyGoals] = useState<RoutineGoal[]>([]);
@@ -119,12 +121,10 @@ const RoutineScreen: React.FC = () => {
 
 
 
-  const [copyMenuVisible, setCopyMenuVisible] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
 
-  // Multi-select: id → kind. Survives day switches and section swipes so a
-  // deletion can gather items from anywhere; cleared on delete, "Deselect",
-  // or turning the mode off.
+  // Multi-select (goals): ids picked for a bulk delete; cleared on delete,
+  // "Deselect", or turning the mode off.
   const multiSelect = prefs.multiSelect;
   const [selected, setSelected] = useState<Map<string, 'task' | 'goal'>>(new Map());
   const selectedIds = useMemo(() => new Set(selected.keys()), [selected]);
@@ -132,20 +132,8 @@ const RoutineScreen: React.FC = () => {
   useEffect(() => {
     if (!multiSelect) setSelected(new Map());
   }, [multiSelect]);
-  // Client id → server id for tasks created this session, so a selection made
-  // before a reload still points at the right row afterwards.
-  const resolvedTaskIds = useRef<Map<string, string>>(new Map());
-  const tasksRef = useRef<RoutineTask[]>([]);
-  tasksRef.current = tasks;
-  // Tasks typed into the Today notepad get a client id immediately; this
-  // maps it to the server id once the create lands (null if it failed).
-  const pendingTaskIds = useRef<Map<string, Promise<string | null>>>(new Map());
-  const orderSyncTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-
   const [refreshing, setRefreshing] = useState(false);
 
-  // Minute clock for the Today card's NOW line and the goal countdowns.
-  const [now, setNow] = useState(() => new Date());
 
   const [goalExpanded, setGoalExpanded] = useState<Record<GoalType, boolean>>(DEFAULT_GOAL_EXPANDED);
   useEffect(() => {
@@ -174,9 +162,17 @@ const RoutineScreen: React.FC = () => {
 
   // Routine preferences (which goal sections to show)
 
-  // Notepad
-  const [notepadContent, setNotepadContent] = useState('');
-  const notepadSaveTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Notepad: one per day of this week, keyed by local date (YYYY-MM-DD).
+  // The notepad shows the day picked in the week calendar. A new week starts
+  // empty — the server drops last week's notes when this week is loaded.
+  const [dayNotes, setDayNotes] = useState<Record<string, string>>({});
+  // Each day's unsaved text waits a second before saving (per day, so
+  // switching days never drops the last few keystrokes).
+  const noteSaves = useRef<Map<string, { timer: ReturnType<typeof setTimeout>; text: string }>>(new Map());
+  // The long-term notepad (gear toggle, off by default): never reset. Saved
+  // as the account's single notepad (the one 2.0/2.1 apps show).
+  const [longTermNote, setLongTermNote] = useState('');
+  const longTermSave = useRef<{ timer: ReturnType<typeof setTimeout>; text: string } | null>(null);
 
   // Notepad: keep the cursor in view while typing, like Notes. The notepad
   // grows inside this page's scroll view, which iOS never scrolls to the
@@ -186,7 +182,8 @@ const RoutineScreen: React.FC = () => {
   const pageScrollY = useRef(0);
   const pageHeight = useRef(0);
   const keyboardOverlap = useRef(0); // how much of the page the keyboard covers
-  const notepadFocused = useRef(false);
+  // Which notepad has the cursor ('day' or 'longTerm'), if either.
+  const notepadFocused = useRef<'day' | 'longTerm' | null>(null);
   const notepadCaret = useRef<{ top: number; bottom: number } | null>(null);
 
   const keepCaretVisible = useCallback(() => {
@@ -223,12 +220,8 @@ const RoutineScreen: React.FC = () => {
     return () => { shown.remove(); changed.remove(); hidden.remove(); };
   }, [keepCaretVisible]);
   const tickingGoalIds = useRef<Set<string>>(new Set());
-  // Per-task queue of check-off taps waiting on the server.
-  const tickChains = useRef<Map<string, Promise<void>>>(new Map());
-  const queuedTicks = useRef<Map<string, number>>(new Map());
-
   // Goals: hold menu, in-place editing, and client ids for goals typed in
-  // before the server has answered (same pattern as Today tasks).
+  // before the server has answered.
   const [editingGoalId, setEditingGoalId] = useState<string | null>(null);
   const [goalMenu, setGoalMenu] = useState<{ title: string; items: ActionMenuItem[] }>({ title: '', items: [] });
   const [goalMenuVisible, setGoalMenuVisible] = useState(false);
@@ -248,11 +241,11 @@ const RoutineScreen: React.FC = () => {
     return availableQuotes[index];
   }, [availableQuotes]);
 
-  // Countdown timers
+  // Weekly countdown; ticking every minute also re-renders the goal cards'
+  // progress and the header date.
   useEffect(() => {
     const updateCountdowns = () => {
       const now = new Date();
-      setNow(now);
       const weeklyMs = getNextMonday().getTime() - now.getTime();
       setWeeklyCountdown({ text: formatTimeLeftLong(weeklyMs), urgent: shouldShowUrgent(weeklyMs) });
     };
@@ -266,18 +259,31 @@ const RoutineScreen: React.FC = () => {
   // resuming, or just switching tabs and back can all leave this screen's
   // state intact), so a mount-only calculation can go stale — e.g. opening
   // the app on Wednesday after last using it the previous Monday would
-  // otherwise keep showing Monday's tasks under the "Today" card.
+  // otherwise keep Monday highlighted.
   useFocusEffect(useCallback(() => {
     const today = new Date().getDay(); // 0 = Sunday, 1 = Monday, etc.
     const dayIndex = today === 0 ? 6 : today - 1; // Convert to Mon=0, Tue=1, ..., Sun=6
     setSelectedDay(DAYS[dayIndex]);
+    // Same day as before: still reload, in case a new week unticked things.
+    if (DAYS[dayIndex] === selectedDayRef.current) loadTasks(DAYS[dayIndex]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []));
 
-  // Reload notepad content each time this tab gains focus. (Visibility and
-  // time-of-day settings come from RoutinePreferencesContext and are live.)
+  // Reload this week's notes each time this tab gains focus (a new week
+  // comes back empty). Text still waiting to save is kept over the server's.
   useFocusEffect(useCallback(() => {
+    api.get('/api/routine/day-notes', { params: { weekStart: getCalendarDateForDay('monday') } })
+      .then(res => {
+        if (!res.data.success) return;
+        const loaded: Record<string, string> = { ...res.data.data };
+        noteSaves.current.forEach((pending, date) => { loaded[date] = pending.text; });
+        setDayNotes(loaded);
+      })
+      .catch(() => {});
     api.get('/api/routine/notepad')
-      .then(res => { if (res.data.success) setNotepadContent(res.data.data.content); })
+      .then(res => {
+        if (res.data.success && !longTermSave.current) setLongTermNote(res.data.data.content);
+      })
       .catch(() => {});
   }, []));
 
@@ -296,37 +302,61 @@ const RoutineScreen: React.FC = () => {
     loadDisliked();
   }, []);
 
-  // Cancel any pending notepad save on unmount
-  useEffect(() => {
-    return () => {
-      if (notepadSaveTimeout.current) clearTimeout(notepadSaveTimeout.current);
-    };
-  }, []);
-
-  const handleNotepadChange = (text: string) => {
-    setNotepadContent(text);
-    if (notepadSaveTimeout.current) clearTimeout(notepadSaveTimeout.current);
-    notepadSaveTimeout.current = setTimeout(() => {
-      api.put('/api/routine/notepad', { content: text }).catch(() => {});
-    }, 1000);
+  const saveNote = (date: string, text: string) => {
+    noteSaves.current.delete(date);
+    api.put(`/api/routine/day-notes/${date}`, { content: text }).catch(() => {});
   };
 
-  // Load data when day changes
+  const saveLongTermNote = (text: string) => {
+    longTermSave.current = null;
+    api.put('/api/routine/notepad', { content: text }).catch(() => {});
+  };
+
+  const handleLongTermChange = (text: string) => {
+    setLongTermNote(text);
+    if (longTermSave.current) clearTimeout(longTermSave.current.timer);
+    longTermSave.current = { text, timer: setTimeout(() => saveLongTermNote(text), 1000) };
+  };
+
+  // Leaving the screen: save anything still waiting.
   useEffect(() => {
-    // A pending reorder belongs to the day being left — write it now.
-    if (orderSyncTimeout.current) {
-      clearTimeout(orderSyncTimeout.current);
-      syncOrderNow();
-    }
-    if (user) {
-      loadData();
-    }
-  }, [user, selectedDay]);
+    const saves = noteSaves.current;
+    return () => {
+      saves.forEach((pending, date) => {
+        clearTimeout(pending.timer);
+        saveNote(date, pending.text);
+      });
+      const longTerm = longTermSave.current;
+      if (longTerm) {
+        clearTimeout(longTerm.timer);
+        saveLongTermNote(longTerm.text);
+      }
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const selectedDate = getCalendarDateForDay(selectedDay);
+  // A new day's notepad mounts fresh; the old one's focus doesn't carry over.
+  useEffect(() => {
+    if (notepadFocused.current === 'day') notepadFocused.current = null;
+  }, [selectedDate]);
+
+  const handleNotepadChange = (text: string) => {
+    const date = selectedDate;
+    setDayNotes(prev => ({ ...prev, [date]: text }));
+    const pending = noteSaves.current.get(date);
+    if (pending) clearTimeout(pending.timer);
+    noteSaves.current.set(date, { text, timer: setTimeout(() => saveNote(date, text), 1000) });
+  };
+
+  useEffect(() => {
+    if (user) loadData();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user]);
 
   const loadData = async () => {
     try {
       await Promise.all([
-        loadTasks(),
         loadWeeklyGoals(),
         loadMonthlyGoals(),
         loadYearlyGoals(),
@@ -336,35 +366,22 @@ const RoutineScreen: React.FC = () => {
     }
   };
 
-  const loadTasks = async () => {
-    // On mount, this can fire once for the hardcoded initial 'monday' (if `user`
-    // is already available) and again moments later for the real current day
-    // once the focus effect below corrects `selectedDay` — two in-flight
-    // requests racing. Without this guard, whichever response lands last wins,
-    // so a slower stale 'monday' response can overwrite the correct day's tasks
-    // even though the day selector itself already shows the right day. Capture
-    // the day this request is for and only apply it if it's still current when
-    // the response arrives.
-    const requestedDay = selectedDay;
+  // Only applies if that day is still the one showing when it answers.
+  const loadTasks = async (day: DayOfWeek = selectedDayRef.current) => {
     try {
-      const response = await api.get(`/api/routine/tasks/${requestedDay}`);
-      if (response.data.success && selectedDayRef.current === requestedDay) {
-        setTasks(response.data.data);
-        setSelected(prev => {
-          let changed = false;
-          const next = new Map<string, 'task' | 'goal'>();
-          prev.forEach((kind, id) => {
-            const real = resolvedTaskIds.current.get(id);
-            if (real) changed = true;
-            next.set(real ?? id, kind);
-          });
-          return changed ? next : prev;
-        });
-      }
+      const response = await api.get(`/api/routine/tasks/${day}`);
+      if (response.data.success && selectedDayRef.current === day) setTasks(response.data.data);
     } catch (error) {
-      console.error('[RoutineScreen] Error loading tasks:', error);
+      console.error('[RoutineScreen] Error loading Anytime items:', error);
     }
   };
+
+  useEffect(() => {
+    if (!user) return;
+    setEditingTaskId(null);
+    loadTasks(selectedDay);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user, selectedDay]);
 
   const loadWeeklyGoals = async () => {
     try {
@@ -401,256 +418,9 @@ const RoutineScreen: React.FC = () => {
 
   const onRefresh = async () => {
     setRefreshing(true);
-    await loadData();
+    await Promise.all([loadData(), loadTasks()]);
     setRefreshing(false);
   };
-
-  // ============================================
-  // TODAY NOTEPAD HANDLERS
-  // Every change applies locally first so typing and checking feel instant
-  // (Render cold starts can take a while), then syncs to the server.
-  // ============================================
-
-  const resolveTaskId = async (id: string): Promise<string | null> => {
-    const pending = pendingTaskIds.current.get(id);
-    return pending ? pending : id;
-  };
-
-  // Persist the current on-screen order. Debounced so a burst of typed
-  // lines produces one reorder call; flushed early if the day changes.
-  const syncOrderNow = async () => {
-    orderSyncTimeout.current = null;
-    // Snapshot synchronously — before any await — so a day switch can't
-    // swap in the next day's tasks.
-    const clientIds = tasksRef.current.map(t => t.id);
-    const ids = await Promise.all(clientIds.map(resolveTaskId));
-    try {
-      await api.patch('/api/routine/tasks/reorder', { ids: ids.filter((id): id is string => !!id) });
-    } catch (error) {
-      console.error('[RoutineScreen] Reorder failed:', error);
-    }
-  };
-
-  const scheduleOrderSync = () => {
-    if (orderSyncTimeout.current) clearTimeout(orderSyncTimeout.current);
-    orderSyncTimeout.current = setTimeout(syncOrderNow, 600);
-  };
-
-  const handleCreateTask = ({ text, targetCount, timeOfDay, afterId }: CreateTaskInput): string => {
-    const clientId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-    const day = selectedDay;
-    const optimistic: RoutineTask = {
-      id: clientId,
-      user_id: user?.id ?? '',
-      text,
-      type: 'today',
-      day_of_week: day,
-      completed: false,
-      target_count: targetCount,
-      current_count: targetCount,
-      time_of_day: timeOfDay,
-      created_at: new Date().toISOString(),
-    };
-
-    setTasks(prev => {
-      const index = afterId ? prev.findIndex(t => t.id === afterId) : -1;
-      if (index === -1) return [...prev, optimistic];
-      const next = prev.slice();
-      next.splice(index + 1, 0, optimistic);
-      return next;
-    });
-
-    const request = (async (): Promise<string | null> => {
-      try {
-        const response = await api.post('/api/routine/tasks', {
-          text,
-          type: 'today',
-          dayOfWeek: day,
-          targetCount,
-          timeOfDay,
-        });
-        const saved: RoutineTask = response.data.data;
-        // The row keeps its client id for this session (so an input being
-        // edited isn't remounted); API calls go through resolveTaskId.
-        setTasks(prev => prev.map(t => (t.id === clientId ? { ...t, user_id: saved.user_id, created_at: saved.created_at } : t)));
-        // The server appends to the end of the day; an insert anywhere else
-        // needs the order written back.
-        if (afterId) scheduleOrderSync();
-        resolvedTaskIds.current.set(clientId, saved.id);
-        return saved.id;
-      } catch (error) {
-        console.error('[RoutineScreen] Error adding task:', error);
-        setTasks(prev => prev.filter(t => t.id !== clientId));
-        Alert.alert("Couldn't save", `"${text}" wasn't saved. Check your connection and try again.`);
-        return null;
-      }
-    })();
-    pendingTaskIds.current.set(clientId, request);
-    return clientId;
-  };
-
-  const handleUpdateTask = async (id: string, changes: TaskChanges) => {
-    setTasks(prev => prev.map(t => {
-      if (t.id !== id) return t;
-      const next = { ...t };
-      if (changes.text !== undefined) next.text = changes.text;
-      if (changes.timeOfDay !== undefined) next.time_of_day = changes.timeOfDay;
-      if (changes.scheduledTime !== undefined) next.scheduled_time = changes.scheduledTime;
-      if (changes.targetCount !== undefined) {
-        const tapsDone = t.target_count - t.current_count;
-        next.target_count = changes.targetCount;
-        next.current_count = Math.max(0, changes.targetCount - tapsDone);
-        next.completed = next.current_count === 0;
-      }
-      return next;
-    }));
-
-    const serverId = await resolveTaskId(id);
-    if (!serverId) return;
-    try {
-      const response = await api.put(`/api/routine/tasks/${serverId}`, changes);
-      const saved: RoutineTask = response.data.data;
-      // Only take the server's count math; text/section stay as typed locally.
-      setTasks(prev => prev.map(t => (t.id === id
-        ? { ...t, target_count: saved.target_count, current_count: saved.current_count, completed: saved.completed }
-        : t)));
-    } catch (error) {
-      console.error('[RoutineScreen] Error updating task:', error);
-      Alert.alert("Couldn't save", 'That change didn\'t save. Pull down to refresh and try again.');
-    }
-  };
-
-  const handleReorderTasks = (orderedIds: string[]) => {
-    setTasks(prev => {
-      const byId = new Map(prev.map(t => [t.id, t]));
-      const ordered = orderedIds.map(id => byId.get(id)).filter((t): t is RoutineTask => !!t);
-      const missing = prev.filter(t => !orderedIds.includes(t.id));
-      return [...ordered, ...missing];
-    });
-    scheduleOrderSync();
-  };
-
-  // Every tap shows immediately. Taps on the same item are sent to the server
-  // one after another (never dropped, even while an earlier one is still
-  // saving), and the server's answer is applied only once the last queued
-  // tap is back — so a quick check-then-uncheck never flickers.
-  const handleToggleTask = (taskId: string): Promise<void> => {
-    // Same tick rule as the server: count down to done; tapping a done
-    // task steps it back up one.
-    setTasks(prev => prev.map(t => {
-      if (t.id !== taskId) return t;
-      const newCount = t.current_count > 0
-        ? t.current_count - 1
-        : Math.min(t.current_count + 1, t.target_count);
-      return { ...t, current_count: newCount, completed: newCount === 0 };
-    }));
-
-    const day = selectedDay;
-    queuedTicks.current.set(taskId, (queuedTicks.current.get(taskId) ?? 0) + 1);
-    const previous = tickChains.current.get(taskId) ?? Promise.resolve();
-    const next = previous.then(() => sendTick(taskId, day));
-    tickChains.current.set(taskId, next);
-    return next;
-  };
-
-  const sendTick = async (taskId: string, day: DayOfWeek) => {
-    let saved: RoutineTask | null = null;
-    let failed = false;
-    try {
-      const serverId = await resolveTaskId(taskId);
-      if (!serverId) return;
-
-      const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      const selectedDate = getCalendarDateForDay(day);
-      const now = new Date();
-      const todayDate = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-
-      const body: { timezone: string; date?: string } = { timezone };
-
-      if (selectedDate < todayDate) {
-        body.date = selectedDate;
-      }
-
-      const response = await api.patch(`/api/routine/tasks/${serverId}`, body);
-      if (response.data.success) saved = response.data.data;
-    } catch (error) {
-      console.error('[RoutineScreen] Error toggling task:', error);
-      failed = true;
-    } finally {
-      const left = (queuedTicks.current.get(taskId) ?? 1) - 1;
-      if (left > 0) {
-        queuedTicks.current.set(taskId, left);
-      } else {
-        queuedTicks.current.delete(taskId);
-        tickChains.current.delete(taskId);
-        if (failed) {
-          if (selectedDayRef.current === day) loadTasks();
-        } else if (saved) {
-          const updated = saved;
-          setTasks(prev => prev.map(t => (t.id === taskId
-            ? { ...t, completed: updated.completed, current_count: updated.current_count, target_count: updated.target_count }
-            : t)));
-        }
-      }
-    }
-  };
-
-  const handleDeleteTask = async (taskId: string) => {
-    setTasks(prev => prev.filter(t => t.id !== taskId));
-    setSelected(prev => {
-      if (!prev.has(taskId)) return prev;
-      const next = new Map(prev);
-      next.delete(taskId);
-      return next;
-    });
-    const serverId = await resolveTaskId(taskId);
-    if (!serverId) return;
-    try {
-      await api.delete(`/api/routine/tasks/${serverId}`);
-    } catch (error) {
-      console.error('[RoutineScreen] Error deleting task:', error);
-      Alert.alert('Error', 'Failed to delete task.');
-      loadTasks();
-    }
-  };
-
-  // Copy every task (with its Morning/Afternoon/Night section) from another
-  // day onto the selected day. Offered when the selected day is empty.
-  const handleCopyFromDay = async (sourceDay: DayOfWeek) => {
-    const targetDay = selectedDay;
-    const sourceLabel = sourceDay.charAt(0).toUpperCase() + sourceDay.slice(1);
-    try {
-      const response = await api.get(`/api/routine/tasks/${sourceDay}`);
-      const sourceTasks: RoutineTask[] = (response.data.data ?? []).filter((t: RoutineTask) => t.type === 'today');
-      if (sourceTasks.length === 0) {
-        Alert.alert('Nothing to copy', `${sourceLabel} has no tasks yet.`);
-        return;
-      }
-      for (const task of sourceTasks) {
-        await api.post('/api/routine/tasks', {
-          text: task.text,
-          type: 'today',
-          dayOfWeek: targetDay,
-          // Preserve countdown targets and sections.
-          targetCount: task.target_count ?? 1,
-          timeOfDay: task.time_of_day ?? 'morning',
-          scheduledTime: task.scheduled_time ?? undefined,
-        });
-      }
-      if (selectedDayRef.current === targetDay) await loadTasks();
-    } catch (error) {
-      console.error('[RoutineScreen] Error copying tasks:', error);
-      Alert.alert('Error', 'Failed to copy tasks. Please try again.');
-      loadTasks();
-    }
-  };
-
-  const openCopyFromDay = () => setCopyMenuVisible(true);
-
-  const copyMenuItems: ActionMenuItem[] = DAYS.filter(d => d !== selectedDay).map(day => ({
-    label: day.charAt(0).toUpperCase() + day.slice(1),
-    onPress: () => handleCopyFromDay(day),
-  }));
 
   // ============================================
   // MULTI-SELECT + CLEAR ALL
@@ -671,7 +441,7 @@ const RoutineScreen: React.FC = () => {
     if (selected.size > 0) setBulkMenuVisible(true);
   };
 
-  // Last chance before a multi-select deletion (it can span days).
+  // Last chance before a multi-select deletion.
   const confirmDeleteSelected = () => {
     const count = selected.size;
     if (count === 0) return;
@@ -687,8 +457,12 @@ const RoutineScreen: React.FC = () => {
 
   const handleDeleteSelected = async () => {
     const entries = Array.from(selected.entries());
-    const taskIds = entries.filter(([, kind]) => kind === 'task').map(([id]) => id);
-    const goalIds = entries.filter(([, kind]) => kind === 'goal').map(([id]) => id);
+    const goalIds = (await Promise.all(entries.filter(([, k]) => k === 'goal').map(([id]) => resolveGoalId(id)))).filter(
+      (id): id is string => !!id,
+    );
+    const taskIds = (await Promise.all(entries.filter(([, k]) => k === 'task').map(([id]) => resolveTaskId(id)))).filter(
+      (id): id is string => !!id,
+    );
     const doomed = new Set(entries.map(([id]) => id));
 
     setTasks(prev => prev.filter(t => !doomed.has(t.id)));
@@ -698,23 +472,21 @@ const RoutineScreen: React.FC = () => {
     setSelected(new Map());
 
     try {
-      const serverTaskIds = (await Promise.all(taskIds.map(resolveTaskId))).filter(
-        (id): id is string => !!id,
-      );
       await Promise.all([
-        serverTaskIds.length > 0 ? api.post('/api/routine/tasks/bulk-delete', { ids: serverTaskIds }) : null,
         goalIds.length > 0 ? api.post('/api/routine/goals/bulk-delete', { ids: goalIds }) : null,
+        taskIds.length > 0 ? api.post('/api/routine/tasks/bulk-delete', { ids: taskIds }) : null,
       ]);
     } catch (error) {
       console.error('[RoutineScreen] Bulk delete failed:', error);
       Alert.alert("Couldn't delete", 'Some items may not have been deleted. Your list has been refreshed.');
       loadData();
+      loadTasks();
     }
   };
 
-  // Gear → Copy a day: replace each target day with an exact copy of
-  // fromDay (one server call per day, in order) and show the result. The
-  // sheet closes itself once the copy window is gone.
+  // Gear → Copy a day: replace each target day's Anytime list with an exact
+  // copy of fromDay's (one server call per day, in order) and show the
+  // result. Copies start unticked.
   const handleCopyDay = async (fromDay: DayOfWeek, toDays: DayOfWeek[]) => {
     const dayLabel = (d: DayOfWeek) => d.charAt(0).toUpperCase() + d.slice(1);
     const done: DayOfWeek[] = [];
@@ -736,16 +508,13 @@ const RoutineScreen: React.FC = () => {
         throw error; // keeps the copy window open
       }
     }
-
-    // Items that were on the day being viewed are gone; drop any selected.
     if (currentDayCopy) {
-      const replaced = new Set(tasksRef.current.map(t => t.id));
+      // The items that were showing are gone; drop any that were selected.
+      const replaced = new Set(tasks.map(t => t.id));
       setSelected(prev => {
         let changed = false;
         const next = new Map(prev);
-        replaced.forEach(id => {
-          if (next.delete(id)) changed = true;
-        });
+        replaced.forEach(id => { if (next.delete(id)) changed = true; });
         return changed ? next : prev;
       });
       setTasks(currentDayCopy);
@@ -762,22 +531,268 @@ const RoutineScreen: React.FC = () => {
       Alert.alert("Couldn't clear", 'Nothing was deleted. Check your connection and try again.');
       throw error; // keeps the settings sheet open
     }
-    // A pending notepad save or reorder would otherwise write old data back.
-    if (notepadSaveTimeout.current) clearTimeout(notepadSaveTimeout.current);
-    if (orderSyncTimeout.current) clearTimeout(orderSyncTimeout.current);
-    orderSyncTimeout.current = null;
-    setTasks([]);
+    // A pending note save would otherwise write old text back.
+    noteSaves.current.forEach(pending => clearTimeout(pending.timer));
+    noteSaves.current.clear();
+    if (longTermSave.current) clearTimeout(longTermSave.current.timer);
+    longTermSave.current = null;
+    setLongTermNote('');
     setWeeklyGoals([]);
     setMonthlyGoals([]);
     setYearlyGoals([]);
-    setNotepadContent('');
+    setTasks([]);
+    setDayNotes({});
     setSelected(new Map());
   };
 
   // ============================================
+  // ANYTIME HANDLERS
+  // Every change shows at once, then saves (Render can be slow to wake).
+  // ============================================
+
+  const resolveTaskId = async (id: string): Promise<string | null> => {
+    const pending = pendingTaskIds.current.get(id);
+    return pending ? pending : id;
+  };
+
+  const handleCreateTask = (raw: string) => {
+    const parsed = parseCountSuffix(raw);
+    if (!parsed.text) return;
+    const targetCount = parsed.targetCount ?? 1;
+    const day = selectedDay;
+    const clientId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const optimistic: RoutineTask = {
+      id: clientId,
+      user_id: user?.id ?? '',
+      text: parsed.text,
+      type: 'today',
+      day_of_week: day,
+      completed: false,
+      target_count: targetCount,
+      current_count: targetCount,
+      time_of_day: 'anytime',
+      created_at: new Date().toISOString(),
+    };
+    setTasks(prev => [...prev, optimistic]);
+
+    const request = (async (): Promise<string | null> => {
+      try {
+        const response = await api.post('/api/routine/tasks', {
+          text: parsed.text,
+          type: 'today',
+          dayOfWeek: day,
+          targetCount,
+          timeOfDay: 'anytime',
+        });
+        const saved: RoutineTask = response.data.data;
+        // Keep anything changed locally in the meantime; take the real id.
+        setTasks(prev => prev.map(t => (t.id === clientId ? { ...t, id: saved.id, user_id: saved.user_id, created_at: saved.created_at } : t)));
+        setEditingTaskId(prev => (prev === clientId ? saved.id : prev));
+        setSelected(prev => {
+          if (!prev.has(clientId)) return prev;
+          const next = new Map(prev);
+          next.delete(clientId);
+          next.set(saved.id, 'task');
+          return next;
+        });
+        return saved.id;
+      } catch (error) {
+        console.error('[RoutineScreen] Error adding Anytime item:', error);
+        setTasks(prev => prev.filter(t => t.id !== clientId));
+        Alert.alert("Couldn't save", `"${parsed.text}" wasn't saved. Check your connection and try again.`);
+        return null;
+      }
+    })();
+    pendingTaskIds.current.set(clientId, request);
+  };
+
+  // Tap: count down to done; tapping a done item steps it back up one (the
+  // server's rule). Taps on one item go to the server in order, and its
+  // answer is applied once the last queued tap is back, so quick taps never
+  // flicker.
+  const handleToggleTask = (taskId: string) => {
+    setTasks(prev => prev.map(t => {
+      if (t.id !== taskId) return t;
+      const newCount = t.current_count > 0 ? t.current_count - 1 : Math.min(t.current_count + 1, t.target_count);
+      return { ...t, current_count: newCount, completed: newCount === 0 };
+    }));
+    const day = selectedDay;
+    queuedTicks.current.set(taskId, (queuedTicks.current.get(taskId) ?? 0) + 1);
+    const previous = tickChains.current.get(taskId) ?? Promise.resolve();
+    tickChains.current.set(taskId, previous.then(() => sendTick(taskId, day)));
+  };
+
+  const sendTick = async (taskId: string, day: DayOfWeek) => {
+    let saved: RoutineTask | null = null;
+    let failed = false;
+    try {
+      const serverId = await resolveTaskId(taskId);
+      if (!serverId) return;
+      const body: { timezone: string; date?: string } = { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone };
+      // A past day of this week is ticked on its own date.
+      const date = getCalendarDateForDay(day);
+      const now = new Date();
+      const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+      if (date < today) body.date = date;
+      const response = await api.patch(`/api/routine/tasks/${serverId}`, body);
+      if (response.data.success) saved = response.data.data;
+    } catch (error) {
+      console.error('[RoutineScreen] Error ticking Anytime item:', error);
+      failed = true;
+    } finally {
+      const left = (queuedTicks.current.get(taskId) ?? 1) - 1;
+      if (left > 0) {
+        queuedTicks.current.set(taskId, left);
+      } else {
+        queuedTicks.current.delete(taskId);
+        tickChains.current.delete(taskId);
+        if (failed) {
+          if (selectedDayRef.current === day) loadTasks(day);
+        } else if (saved) {
+          const updated = saved;
+          setTasks(prev => prev.map(t => (t.id === taskId
+            ? { ...t, completed: updated.completed, current_count: updated.current_count, target_count: updated.target_count }
+            : t)));
+        }
+      }
+    }
+  };
+
+  const handleDeleteTask = async (task: RoutineTask) => {
+    setTasks(prev => prev.filter(t => t.id !== task.id));
+    setSelected(prev => {
+      if (!prev.has(task.id)) return prev;
+      const next = new Map(prev);
+      next.delete(task.id);
+      return next;
+    });
+    const serverId = await resolveTaskId(task.id);
+    if (!serverId) return;
+    try {
+      await api.delete(`/api/routine/tasks/${serverId}`);
+    } catch (error) {
+      console.error('[RoutineScreen] Error deleting Anytime item:', error);
+      Alert.alert("Couldn't delete", 'Pull down to refresh and try again.');
+      loadTasks();
+    }
+  };
+
+  // Apply a text and/or count change locally, then save it.
+  const updateTask = async (task: RoutineTask, changes: { text?: string; targetCount?: number }) => {
+    setTasks(prev => prev.map(t => {
+      if (t.id !== task.id) return t;
+      const next = { ...t };
+      if (changes.text !== undefined) next.text = changes.text;
+      if (changes.targetCount !== undefined) {
+        const tapsDone = t.target_count - t.current_count;
+        next.target_count = changes.targetCount;
+        next.current_count = Math.max(0, changes.targetCount - tapsDone);
+        next.completed = next.current_count === 0;
+      }
+      return next;
+    }));
+    const serverId = await resolveTaskId(task.id);
+    if (!serverId) return;
+    try {
+      const response = await api.put(`/api/routine/tasks/${serverId}`, changes);
+      const saved: RoutineTask = response.data.data;
+      setTasks(prev => prev.map(t => (t.id === task.id
+        ? { ...t, target_count: saved.target_count, current_count: saved.current_count, completed: saved.completed }
+        : t)));
+    } catch (error) {
+      console.error('[RoutineScreen] Error updating Anytime item:', error);
+      Alert.alert("Couldn't save", "That change didn't save. Pull down to refresh and try again.");
+    }
+  };
+
+  // Commit an in-place edit. Clearing the text deletes it; "Run x3" sets a
+  // 3-tap counter.
+  const handleTaskEditDone = (task: RoutineTask, raw: string) => {
+    setEditingTaskId(null);
+    if (!raw.trim()) {
+      handleDeleteTask(task);
+      return;
+    }
+    const parsed = parseCountSuffix(raw);
+    const changes: { text?: string; targetCount?: number } = {};
+    if (parsed.text !== task.text) changes.text = parsed.text;
+    if (parsed.targetCount !== null && parsed.targetCount !== task.target_count) changes.targetCount = parsed.targetCount;
+    if (changes.text === undefined && changes.targetCount === undefined) return;
+    updateTask(task, changes);
+  };
+
+  const promptTaskCount = (task: RoutineTask) => {
+    Alert.prompt(
+      'How many times?',
+      'Each tap counts one down. Set 1 for a regular checkbox.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Save',
+          onPress: (value?: string) => {
+            const parsed = parseInt(value ?? '', 10);
+            if (!Number.isFinite(parsed)) return;
+            const count = Math.min(999, Math.max(1, parsed));
+            if (count !== task.target_count) updateTask(task, { targetCount: count });
+          },
+        },
+      ],
+      'plain-text',
+      String(task.target_count),
+      'number-pad',
+    );
+  };
+
+  const handleMoveTask = async (task: RoutineTask, direction: -1 | 1) => {
+    const list = tasks.slice();
+    const index = list.findIndex(t => t.id === task.id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= list.length) return;
+    [list[index], list[target]] = [list[target], list[index]];
+    setTasks(list);
+    try {
+      const ids = (await Promise.all(list.map(t => resolveTaskId(t.id)))).filter((id): id is string => !!id);
+      await api.patch('/api/routine/tasks/reorder', { ids });
+    } catch (error) {
+      console.error('[RoutineScreen] Anytime reorder failed:', error);
+      loadTasks();
+    }
+  };
+
+  const handleTaskPress = (task: RoutineTask) => {
+    if (multiSelect) toggleSelected(task.id, 'task');
+    else handleToggleTask(task.id);
+  };
+
+  // Hold: Edit / Move / counter / Delete (or delete the whole selection in
+  // multi-select).
+  const handleTaskHold = (task: RoutineTask) => {
+    if (multiSelect && selected.has(task.id) && selected.size > 1) {
+      openBulkMenu();
+      return;
+    }
+    const index = tasks.findIndex(t => t.id === task.id);
+    const items: ActionMenuItem[] = [
+      { label: 'Edit', icon: 'create-outline', onPress: () => setEditingTaskId(task.id) },
+    ];
+    if (index > 0) items.push({ label: 'Move up', icon: 'arrow-up', onPress: () => handleMoveTask(task, -1) });
+    if (index >= 0 && index < tasks.length - 1) {
+      items.push({ label: 'Move down', icon: 'arrow-down', onPress: () => handleMoveTask(task, 1) });
+    }
+    items.push({
+      label: task.target_count > 1 ? `Change count (${task.target_count})` : 'Make it a counter',
+      icon: 'repeat',
+      onPress: () => promptTaskCount(task),
+    });
+    items.push({ label: 'Delete', icon: 'trash-outline', destructive: true, onPress: () => handleDeleteTask(task) });
+    setGoalMenu({ title: task.text, items });
+    setGoalMenuVisible(true);
+  };
+
+  // ============================================
   // GOAL HANDLERS
-  // Goals work like Today items: type on a card's last line to add, tap to
-  // check off (or select in multi-select), hold for Edit / Move / Delete.
+  // Type on a card's last line to add, tap to check off (or select in
+  // multi-select), hold for Edit / Move / Delete.
   // ============================================
 
   const setGoalsOf = (type: GoalType) =>
@@ -900,7 +915,7 @@ const RoutineScreen: React.FC = () => {
   };
 
   // Commit an in-place edit. Clearing the text deletes the goal; "Run x3"
-  // sets a 3-tap countdown, like Today items.
+  // sets a 3-tap countdown.
   const handleGoalEditDone = async (goal: RoutineGoal, raw: string) => {
     setEditingGoalId(null);
     if (!raw.trim()) {
@@ -946,7 +961,7 @@ const RoutineScreen: React.FC = () => {
     }
   };
 
-  // Same prompt as Today items' "Make it a counter".
+  // "Make it a counter": how many taps until done.
   const promptGoalCount = (goal: RoutineGoal) => {
     Alert.prompt(
       'How many times?',
@@ -992,7 +1007,7 @@ const RoutineScreen: React.FC = () => {
 
   // Hold: in multi-select with several items selected (this one among them)
   // the only option is deleting the selection; otherwise Edit / Move /
-  // counter / Delete (Today items' menu minus time).
+  // counter / Delete.
   const handleGoalHold = (goal: RoutineGoal) => {
     if (multiSelect && selected.has(goal.id) && selected.size > 1) {
       openBulkMenu();
@@ -1016,11 +1031,6 @@ const RoutineScreen: React.FC = () => {
     setGoalMenu({ title: goal.text, items });
     setGoalMenuVisible(true);
   };
-
-  // Filter tasks by type
-  const todayTasks = tasks.filter(t => t.type === 'today');
-
-  const isToday = selectedDay === todayDayOfWeek();
 
   // "Day x of y" for each goal card, on the local calendar (leap-year and
   // month-length aware — see utils/periodProgress).
@@ -1135,42 +1145,32 @@ const RoutineScreen: React.FC = () => {
           />
         }
       >
-        {/* Today — the whole day, Morning / Afternoon / Night */}
-        <TodayTimeBlocks
-          tasks={todayTasks}
-          isToday={isToday}
-          now={now}
-          onToggle={handleToggleTask}
-          onCreate={handleCreateTask}
-          onUpdate={handleUpdateTask}
-          onDelete={handleDeleteTask}
-          onReorder={handleReorderTasks}
-          onCopyFromDay={openCopyFromDay}
-          selectionMode={multiSelect}
-          selectedIds={selectedIds}
-          onToggleSelect={id => toggleSelected(id, 'task')}
-          onRequestBulkDelete={openBulkMenu}
-        />
-        <ActionMenu
-          visible={copyMenuVisible}
-          title="Copy tasks from…"
-          items={copyMenuItems}
-          accent={accent}
-          onClose={() => setCopyMenuVisible(false)}
-        />
-
         {/* Notepad */}
         {showNotepad && (
           <NotepadCard
-            value={notepadContent}
+            key={selectedDate}
+            minHeight={224} // about 2.2x the long-term notepad, so there is room to write
+            value={dayNotes[selectedDate] ?? ''}
             onChangeText={handleNotepadChange}
             placeholder="Write anything..."
             placeholderTextColor={colors.textTertiary}
             onCaret={onNotepadCaret}
-            onFocus={() => { notepadFocused.current = true; }}
-            onBlur={() => { notepadFocused.current = false; }}
+            onFocus={() => { notepadFocused.current = 'day'; }}
+            onBlur={() => { if (notepadFocused.current === 'day') notepadFocused.current = null; }}
           />
         )}
+
+        {/* Anytime — the picked day's to-dos, no times */}
+        <AnytimeCard
+          items={tasks}
+          accent={accent}
+          editingId={editingTaskId}
+          selectedIds={selectedIds}
+          onPress={handleTaskPress}
+          onHold={handleTaskHold}
+          onCreate={handleCreateTask}
+          onEditDone={handleTaskEditDone}
+        />
 
         {/* Goals */}
         {(showWeekly || showMonthly || showYearly) && (
@@ -1228,6 +1228,20 @@ const RoutineScreen: React.FC = () => {
               urgent: year.daysLeft === 0,
             }}
             {...goalCardHandlers}
+          />
+        )}
+
+        {/* Long-term notepad — never reset (gear toggle, off by default) */}
+        {showLongTermNotepad && (
+          <NotepadCard
+            label="Long-term notepad"
+            value={longTermNote}
+            onChangeText={handleLongTermChange}
+            placeholder="Anything to keep for later..."
+            placeholderTextColor={colors.textTertiary}
+            onCaret={onNotepadCaret}
+            onFocus={() => { notepadFocused.current = 'longTerm'; }}
+            onBlur={() => { if (notepadFocused.current === 'longTerm') notepadFocused.current = null; }}
           />
         )}
 

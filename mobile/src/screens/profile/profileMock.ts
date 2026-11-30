@@ -19,7 +19,7 @@ const hoursAgo = (h: number) => new Date(Date.now() - h * 3600_000).toISOString(
 export const PROFILE_MOCK_FILL = {
   followers: 248,
   following: 131,
-  bio: 'Early mornings, heavy lifts.\nBuilding one perfect day at a time.',
+  bio: 'Early mornings, heavy lifts.',
   currentStreak: 103,
   bestStreak: 103,
 };
@@ -39,15 +39,6 @@ export const PROFILE_MOCK: ProfileExtras = {
         { name: 'Bench Press', detail: '4 × 8 · 185 lb', pr: true },
         { name: 'Incline DB Press', detail: '3 × 10 · 70 lb' },
         { name: 'Overhead Press', detail: '4 × 6 · 135 lb', pr: true },
-      ],
-    },
-    {
-      id: 'm3', kind: 'perfect_day', at: hoursAgo(15), xp: 170, props: 8,
-      done: 12, planned: 12,
-      parts: [
-        { label: 'Morning', done: 5, planned: 5 },
-        { label: 'Afternoon', done: 4, planned: 4 },
-        { label: 'Night', done: 3, planned: 3 },
       ],
     },
     {
@@ -74,11 +65,8 @@ export const PROFILE_MOCK: ProfileExtras = {
   ],
   year: {
     consistency: 78,
-    perfectDays: 41,
     gymSessions: 112,
-    tasksDone: 1832,
     weeklyXp: [420, 510, 380, 620, 700, 540, 810, 760, 690, 880, 940, 720],
-    bestPart: { label: 'Morning', pct: 84 },
     bestWeekday: { label: 'Tuesday', pct: 88 },
     bestMonth: { label: 'August', pct: 86 },
   },

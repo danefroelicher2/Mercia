@@ -2,7 +2,7 @@
 // Strava run posting itself when you finish). You can pin up to three to
 // the top of your profile or hide any of them.
 
-export type PostKind = 'workout' | 'perfect_day' | 'pr' | 'streak' | 'level_up' | 'goal';
+export type PostKind = 'workout' | 'pr' | 'streak' | 'level_up' | 'goal';
 
 interface PostBase {
   id: string;
@@ -23,13 +23,6 @@ export interface WorkoutPost extends PostBase {
   volumeLb: number;
   prs: number;
   exercises: { name: string; detail: string; pr?: boolean }[];
-}
-
-export interface PerfectDayPost extends PostBase {
-  kind: 'perfect_day';
-  done: number;
-  planned: number;
-  parts: { label: 'Morning' | 'Afternoon' | 'Night'; done: number; planned: number }[];
 }
 
 export interface PrPost extends PostBase {
@@ -60,16 +53,13 @@ export interface GoalPost extends PostBase {
   target: number;
 }
 
-export type ProfilePost = WorkoutPost | PerfectDayPost | PrPost | StreakPost | LevelUpPost | GoalPost;
+export type ProfilePost = WorkoutPost | PrPost | StreakPost | LevelUpPost | GoalPost;
 
 // Whoop-style numbers for the Stats tab (this year unless noted).
 export interface ProfileYearStats {
-  consistency: number; // % of planned tasks crossed off
-  perfectDays: number;
+  consistency: number; // % of days with an action
   gymSessions: number;
-  tasksDone: number;
   weeklyXp: number[]; // last 12 weeks, oldest first
-  bestPart: { label: string; pct: number };
   bestWeekday: { label: string; pct: number };
   bestMonth: { label: string; pct: number };
 }

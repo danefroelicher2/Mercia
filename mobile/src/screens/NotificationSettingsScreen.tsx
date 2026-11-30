@@ -12,8 +12,8 @@ import {
   saveReminderPref,
 } from '../services/notifications';
 
-// Profile → Notifications: the eight reminders, each on/off. The server sends
-// each one only when there's something to act on; times follow the user's own
+// Profile → Notifications: the reminders, each on/off. The server sends
+// each one only when there's something to act on; times use the saved
 // Afternoon/Night starts (same math as backend lib/notificationRules).
 
 const GREEN = '#5DCAA5';
@@ -29,15 +29,6 @@ type Row = { key: ReminderKey; title: string; when: string };
 function groups(afternoon: number, night: number): { name: string; color: string; rows: Row[] }[] {
   const latest = 23 * 60 + 45;
   return [
-    {
-      name: 'Routine',
-      color: '#5DCAA5',
-      rows: [
-        { key: 'morningWrapup', title: 'Morning wrap-up', when: `${clock(afternoon - 60)} · if morning items are left` },
-        { key: 'afternoonWrapup', title: 'Afternoon wrap-up', when: `${clock(night - 60)} · if afternoon items are left` },
-        { key: 'nightCheck', title: 'Night check', when: `${clock(Math.min(night + 120, latest))} · if night items are left` },
-      ],
-    },
     {
       name: 'Streak',
       color: '#8E9BFF',
@@ -124,8 +115,7 @@ const NotificationSettingsScreen: React.FC = () => {
       ) : null}
 
       <Text style={styles.intro}>
-        Pick the reminders you want. Each one is only sent when there{'’'}s something to do, and times follow your Morning, Afternoon
-        and Night.
+        Pick the reminders you want. Each one is only sent when there{'’'}s something to do.
       </Text>
 
       {groups(boundaries.afternoonStart, boundaries.nightStart).map(g => (

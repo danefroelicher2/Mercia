@@ -301,7 +301,7 @@ const UserProfileScreen: React.FC = () => {
           <View style={styles.empty}>
             <View style={styles.emptyRing}><Ionicons name="albums-outline" size={32} color="#E8E8E8" /></View>
             <Text style={styles.emptyHeading}>No posts yet</Text>
-            {p.isMe ? <Text style={styles.emptySub}>Workouts, perfect days, PRs and milestones post here on their own.</Text> : null}
+            {p.isMe ? <Text style={styles.emptySub}>Workouts, PRs and milestones post here on their own.</Text> : null}
           </View>
         )
       ) : tab === 'stats' && extras ? (

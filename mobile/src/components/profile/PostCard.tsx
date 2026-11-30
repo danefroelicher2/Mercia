@@ -6,7 +6,7 @@ import Ring from './Ring';
 import { tierOf } from '../../utils/levels';
 import type { ProfilePost } from '../../types/profileFeed';
 
-// One auto-made post on a profile: a finished workout, a perfect day, a PR,
+// One auto-made post on a profile: a finished workout, a PR,
 // a streak milestone, a level up or a finished goal. Your own posts have
 // "⋯" (Pin / Hide); everyone can give props.
 
@@ -14,7 +14,6 @@ const GREEN = '#5DCAA5';
 
 const KIND: Record<ProfilePost['kind'], { label: string; icon: string; color: string }> = {
   workout: { label: 'Workout', icon: 'barbell', color: '#4FA3F7' },
-  perfect_day: { label: 'Perfect day', icon: 'sunny', color: '#F2B544' },
   pr: { label: 'Personal record', icon: 'trophy', color: '#F2B544' },
   streak: { label: 'Streak', icon: 'flame', color: '#F2705B' },
   level_up: { label: 'Level up', icon: 'arrow-up-circle', color: '#A77BF3' },
@@ -65,24 +64,6 @@ function Body({ post }: { post: ProfilePost }) {
                 <Text style={styles.exName} numberOfLines={1}>{e.name}</Text>
                 <Text style={styles.exDetail}>{e.detail}</Text>
                 {e.pr ? <Ionicons name="trophy" size={13} color="#F2B544" /> : <View style={{ width: 13 }} />}
-              </View>
-            ))}
-          </View>
-        </>
-      );
-    case 'perfect_day':
-      return (
-        <>
-          <Text style={styles.title}>Perfect day</Text>
-          <Text style={styles.sub}>{post.done} of {post.planned} crossed off</Text>
-          <View style={styles.parts}>
-            {post.parts.map(part => (
-              <View key={part.label} style={styles.part}>
-                <View style={styles.partBar}>
-                  <View style={[styles.partFill, { width: `${(part.done / Math.max(1, part.planned)) * 100}%` }]} />
-                </View>
-                <Text style={styles.partLabel}>{part.label}</Text>
-                <Text style={styles.partCount}>{part.done}/{part.planned}</Text>
               </View>
             ))}
           </View>
@@ -212,12 +193,6 @@ const styles = StyleSheet.create({
   exercise: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   exName: { flex: 1, color: '#D8D8D8', fontSize: 14 },
   exDetail: { color: '#8A8A8A', fontSize: 13, fontVariant: ['tabular-nums'] },
-  parts: { marginTop: 12, gap: 8 },
-  part: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  partBar: { flex: 1, height: 6, borderRadius: 3, backgroundColor: '#242424', overflow: 'hidden' },
-  partFill: { height: 6, borderRadius: 3, backgroundColor: '#F2B544' },
-  partLabel: { width: 72, color: '#A8A8A8', fontSize: 12 },
-  partCount: { width: 30, textAlign: 'right', color: '#D8D8D8', fontSize: 12, fontVariant: ['tabular-nums'] },
   hero: { flexDirection: 'row', alignItems: 'center', gap: 14 },
   heroIcon: { width: 64, height: 64, borderRadius: 32, alignItems: 'center', justifyContent: 'center' },
   heroValue: { color: '#F5F5F5', fontSize: 20, fontWeight: '800', marginTop: 1 },

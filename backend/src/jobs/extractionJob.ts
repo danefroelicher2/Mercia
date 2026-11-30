@@ -9,8 +9,8 @@ import { getStorage } from '../services/merciaCore';
  * Weekly reset cron job
  * Runs every Monday at 12:00 AM (midnight)
  * Resets:
- * 1. All daily task completion statuses (fresh start)
- * 2. All weekly goal completions (uncheck, never delete)
+ * 1. All weekly goal completions (uncheck, never delete)
+ * (Anytime ticks reset per user at their own midnight — see routes/routine.ts.)
  *
  * NOTE: Weekly summary generation is handled by Supabase pg_cron
  * (mercia.generate_weekly_summaries() runs before this reset via pg_cron schedule)
@@ -53,8 +53,8 @@ async function runWeeklyReset(): Promise<void> {
   console.log('[Reset] Updating weekly goals to current week...');
   await storage.updateWeeklyGoalsToCurrentWeek();
 
-  console.log('[Reset] Resetting all daily task completion statuses...');
-  await storage.resetAllTaskCompletions();
+  // Anytime ticks are no longer reset here: each account's clear at its own
+  // Sunday→Monday midnight (routes/routine.ts, start_task_week).
 
   console.log('[Reset] Resetting all weekly goal completion statuses...');
   await storage.resetAllWeeklyGoalCompletions();

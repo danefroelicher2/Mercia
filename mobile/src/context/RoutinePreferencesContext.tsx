@@ -11,11 +11,14 @@ export interface RoutinePreferences {
   showMonthly: boolean;
   showYearly: boolean;
   showNotepad: boolean;
+  // The long-term notepad (never reset), between Yearly and the quote. Off
+  // until turned on in the gear.
+  showLongTermNotepad: boolean;
   boundaries: DayBoundaries;
   multiSelect: boolean;
 }
 
-type ToggleKey = 'showWeekly' | 'showMonthly' | 'showYearly' | 'showNotepad' | 'multiSelect';
+type ToggleKey = 'showWeekly' | 'showMonthly' | 'showYearly' | 'showNotepad' | 'showLongTermNotepad' | 'multiSelect';
 
 interface ContextValue extends RoutinePreferences {
   loaded: boolean;
@@ -31,6 +34,7 @@ const KEYS: Record<ToggleKey | 'afternoonStart' | 'nightStart', string> = {
   showMonthly: 'routine_prefs_show_monthly',
   showYearly: 'routine_prefs_show_yearly',
   showNotepad: 'routine_prefs_show_notepad',
+  showLongTermNotepad: 'routine_prefs_show_longterm_notepad',
   multiSelect: 'routine_prefs_multi_select',
   afternoonStart: 'routine_prefs_afternoon_start',
   nightStart: 'routine_prefs_night_start',
@@ -41,6 +45,7 @@ const DEFAULTS: RoutinePreferences = {
   showMonthly: true,
   showYearly: true,
   showNotepad: true,
+  showLongTermNotepad: false,
   boundaries: DEFAULT_BOUNDARIES,
   multiSelect: false,
 };
@@ -64,6 +69,7 @@ export const RoutinePreferencesProvider: React.FC<{ children: React.ReactNode }>
           showMonthly: bool(KEYS.showMonthly, true),
           showYearly: bool(KEYS.showYearly, true),
           showNotepad: bool(KEYS.showNotepad, true),
+          showLongTermNotepad: bool(KEYS.showLongTermNotepad, false),
           multiSelect: bool(KEYS.multiSelect, false),
           boundaries: clampBoundaries({
             afternoonStart: num(KEYS.afternoonStart),

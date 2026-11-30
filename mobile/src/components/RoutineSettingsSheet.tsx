@@ -16,18 +16,18 @@ import RoutineSettingsContent from './RoutineSettingsContent';
 import CopyDayModal from './CopyDayModal';
 import { DayOfWeek } from '../types/routine';
 
-// The Routine tab's gear: time-of-day and visibility settings, plus
-// multi-select and Clear all. (The only home for Routine settings.)
+// The Routine tab's gear: multi-select, copying a day's Anytime list, which
+// cards show, and Clear all. (The only home for Routine settings.)
 
 interface Props {
   visible: boolean;
   accent: string;
   onClose: () => void;
-  // Deletes every task, goal and the notepad. Resolves when done; rejects
+  // Deletes every goal and the notepad. Resolves when done; rejects
   // (after alerting) if nothing was cleared.
   onClearAll: () => Promise<void>;
-  // Replaces each of toDays with a copy of fromDay. Resolves when done;
-  // rejects (after alerting) on failure.
+  // Replaces each of toDays' Anytime list with a copy of fromDay's. Resolves
+  // when done; rejects (after alerting) on failure.
   onCopyDay: (fromDay: DayOfWeek, toDays: DayOfWeek[]) => Promise<void>;
 }
 
@@ -54,7 +54,7 @@ const RoutineSettingsSheet: React.FC<Props> = ({ visible, accent, onClose, onCle
   const confirmClearAll = () => {
     Alert.alert(
       'Clear your whole Routine?',
-      'This deletes every task on every day, all weekly, monthly and yearly goals, and your notepad. ' +
+      'This deletes every Anytime item on every day, all weekly, monthly and yearly goals, and your notepads. ' +
         "Gym and your stats history aren't affected.\n\nThis can't be undone.",
       [
         { text: 'Cancel', style: 'cancel' },
@@ -98,7 +98,6 @@ const RoutineSettingsSheet: React.FC<Props> = ({ visible, accent, onClose, onCle
             accent={accent}
             middle={
               <>
-              {/* Selecting & copying — between Time of day and Show on Routine tab */}
               <Text style={styles.sectionTitle}>SELECTING</Text>
               <View style={styles.group}>
                 <View style={[styles.row, styles.rowDivider]}>
@@ -125,9 +124,9 @@ const RoutineSettingsSheet: React.FC<Props> = ({ visible, accent, onClose, onCle
                 </Pressable>
               </View>
               <Text style={styles.footnote}>
-                Multi-select: tapping an item selects it instead of checking it off — across Morning,
-                Afternoon, Night, any day, and your goals. Hold a selected item to delete them all at once.
-                {'\n'}Copy a day: replace one day's routine with another's, times included.
+                Multi-select: tapping a goal or Anytime item selects it instead of checking it off. Hold a
+                selected one to delete them all at once.
+                {'\n'}Copy a day: replace other days' Anytime lists with one day's.
               </Text>
               </>
             }
@@ -166,6 +165,13 @@ const RoutineSettingsSheet: React.FC<Props> = ({ visible, accent, onClose, onCle
 };
 
 const styles = StyleSheet.create({
+  rowPressed: {
+    backgroundColor: '#1D1D1D',
+  },
+  rowDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: '#232323',
+  },
   container: {
     flex: 1,
     backgroundColor: '#0D0D0D',
@@ -221,13 +227,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingVertical: 13,
     minHeight: 54,
-  },
-  rowDivider: {
-    borderBottomWidth: 1,
-    borderBottomColor: '#232323',
-  },
-  rowPressed: {
-    backgroundColor: '#1D1D1D',
   },
   rowLabelWrap: {
     flexDirection: 'row',
