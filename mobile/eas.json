@@ -13,13 +13,15 @@
       "autoIncrement": true,
       "ios": {
         "image": "macos-sequoia-15.6-xcode-26.2"
-      }
+      },
+      "node": "22.14.0"
     },
     "production": {
       "autoIncrement": true,
       "ios": {
         "image": "macos-sequoia-15.6-xcode-26.2"
-      }
+      },
+      "node": "22.14.0"
     }
   },
   "submit": {
