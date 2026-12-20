@@ -9,13 +9,37 @@ import { getSupabase } from '../services/supabase';
 // restarting ends the current run and starts a new one under the same name.
 // "Best" is the longest run ever recorded under that name (case-insensitive),
 // the current one included.
+// Start and restart take an optional past moment ("at"), for a restart the
+// user forgot to log on the day: the old run ends there and the new one
+// starts there. It can't be in the future or overlap an earlier run.
 
 const router = Router();
 router.use(authenticateToken);
 
+const atField = z.string().datetime({ offset: true }).optional();
+
 const nameSchema = z.object({
   name: z.string().trim().min(1).max(60),
+  at: atField,
 });
+
+// Optional body: the shipped app restarts with no body at all.
+const restartSchema = z.object({ at: atField }).optional();
+
+// A little slack for phone clocks running slightly ahead of the server.
+const FUTURE_SLACK_MS = 2 * 60 * 1000;
+
+// The moment to use: "at" if given (checked against now and the earliest
+// allowed moment), otherwise now. Returns an error message when invalid.
+function resolveAt(at: string | undefined, notBefore: number | null): { iso: string } | { error: string } {
+  const now = Date.now();
+  if (!at) return { iso: new Date(now).toISOString() };
+  const t = Date.parse(at);
+  if (Number.isNaN(t)) return { error: 'Invalid date' };
+  if (t > now + FUTURE_SLACK_MS) return { error: "That day hasn't happened yet" };
+  if (notBefore !== null && t < notBefore) return { error: 'Pick a moment after the current run started' };
+  return { iso: new Date(Math.min(t, now)).toISOString() };
+}
 
 interface StreakRow {
   id: string;
@@ -77,15 +101,32 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
 });
 
 /**
- * POST /api/streaks  { name }
- * Start a new streak now.
+ * POST /api/streaks  { name, at? }
+ * Start a new streak now, or from a past moment (not before the last run
+ * under the same name ended).
  */
 router.post('/', validate(nameSchema), async (req: Request, res: Response): Promise<void> => {
   try {
+    const userId = req.user!.id;
+    const name: string = req.body.name.trim();
+    let notBefore: number | null = null;
+    if (req.body.at) {
+      const key = name.toLowerCase();
+      const same = (await loadRows(userId)).filter(r => r.name.trim().toLowerCase() === key);
+      for (const r of same) {
+        const end = r.ended_at ? Date.parse(r.ended_at) : Date.now();
+        notBefore = Math.max(notBefore ?? 0, end);
+      }
+    }
+    const at = resolveAt(req.body.at, notBefore);
+    if ('error' in at) {
+      res.status(400).json({ success: false, error: at.error });
+      return;
+    }
     const { data, error } = await getSupabase()
       .schema('mercia')
       .from('streaks')
-      .insert({ user_id: req.user!.id, name: req.body.name.trim() })
+      .insert({ user_id: userId, name, started_at: at.iso })
       .select('id, name, started_at, ended_at')
       .single();
     if (error) throw error;
@@ -96,11 +137,11 @@ router.post('/', validate(nameSchema), async (req: Request, res: Response): Prom
 });
 
 // End a running streak; returns the ended row, or null if it wasn't running.
-async function endRun(userId: string, id: string): Promise<StreakRow | null> {
+async function endRun(userId: string, id: string, atIso?: string): Promise<StreakRow | null> {
   const { data, error } = await getSupabase()
     .schema('mercia')
     .from('streaks')
-    .update({ ended_at: new Date().toISOString() })
+    .update({ ended_at: atIso ?? new Date().toISOString() })
     .eq('id', id)
     .eq('user_id', userId)
     .is('ended_at', null)
@@ -128,13 +169,33 @@ router.post('/:id/stop', async (req: Request, res: Response): Promise<void> => {
 });
 
 /**
- * POST /api/streaks/:id/restart
- * End the current run and start a fresh one under the same name.
+ * POST /api/streaks/:id/restart  { at? }
+ * End the current run and start a fresh one under the same name — now, or
+ * at a past moment after the current run started (a restart the user forgot
+ * to log on the day).
  */
-router.post('/:id/restart', async (req: Request, res: Response): Promise<void> => {
+router.post('/:id/restart', validate(restartSchema), async (req: Request, res: Response): Promise<void> => {
   try {
     const userId = req.user!.id;
-    const ended = await endRun(userId, req.params.id);
+    const { data: run, error: runError } = await getSupabase()
+      .schema('mercia')
+      .from('streaks')
+      .select('id, name, started_at, ended_at')
+      .eq('id', req.params.id)
+      .eq('user_id', userId)
+      .is('ended_at', null)
+      .maybeSingle();
+    if (runError) throw runError;
+    if (!run) {
+      res.status(404).json({ success: false, error: 'Streak not found or already stopped' });
+      return;
+    }
+    const at = resolveAt(req.body?.at, Date.parse((run as StreakRow).started_at));
+    if ('error' in at) {
+      res.status(400).json({ success: false, error: at.error });
+      return;
+    }
+    const ended = await endRun(userId, req.params.id, at.iso);
     if (!ended) {
       res.status(404).json({ success: false, error: 'Streak not found or already stopped' });
       return;
@@ -142,7 +203,7 @@ router.post('/:id/restart', async (req: Request, res: Response): Promise<void> =
     const { data, error } = await getSupabase()
       .schema('mercia')
       .from('streaks')
-      .insert({ user_id: userId, name: ended.name })
+      .insert({ user_id: userId, name: ended.name, started_at: at.iso })
       .select('id, name, started_at, ended_at')
       .single();
     if (error) throw error;

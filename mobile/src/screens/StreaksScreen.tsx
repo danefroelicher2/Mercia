@@ -20,12 +20,15 @@ import { dayLabel } from '../utils/streakDates';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import api from '../services/api';
 import StreakDetail from '../components/StreakDetail';
+import StreakDayPicker from '../components/StreakDayPicker';
 import { useTimeOfDayAccent } from '../hooks/useTimeOfDayAccent';
 import { textOnColor, withAlpha } from '../utils/timeOfDay';
 
 // Streaks: clocks you name and start, which count until you stop them.
 // Layout: Current (every running streak as a card with its live days +
 // clock, longest first), then History (stopped streaks: hold to restart or delete).
+// Any restart (and a new streak) can be dated back to an earlier day, for a
+// restart that wasn't logged on the day.
 // Names are the user's own words — nothing is ever suggested.
 
 
@@ -36,6 +39,15 @@ interface Streak {
   ended_at: string | null;
   best_seconds?: number;
 }
+
+// What the day picker is dating back.
+type PickerFor =
+  | { kind: 'restart'; streak: Streak }
+  | { kind: 'restartPast'; runs: Streak[] }
+  | { kind: 'start'; name: string };
+
+// The server's own words when it refuses (e.g. a day that's too early).
+const serverError = (error: any, fallback: string) => error?.response?.data?.error ?? fallback;
 
 interface Props {
   // The header's + (owned by the Routine tab) asks for the add sheet.
@@ -81,6 +93,8 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
   const [heldPast, setHeldPast] = useState<Streak[] | null>(null);
   // A streak's own page (by name).
   const [detailName, setDetailName] = useState<string | null>(null);
+  // Restart (or start) on an earlier day.
+  const [picker, setPicker] = useState<PickerFor | null>(null);
 
 
   // Clocks tick every second.
@@ -172,6 +186,44 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
     } catch (error) {
       console.error('[Streaks] restart failed:', error);
       Alert.alert("Couldn't restart", `"${name}" wasn't restarted. Check your connection and try again.`);
+    }
+    load();
+  };
+
+  // Close the sheet that asked, then open the day picker (iOS drops a modal
+  // that opens while another is still closing).
+  const openPicker = (p: PickerFor) => {
+    setHeld(null);
+    setHeldPast(null);
+    setAdding(false);
+    setTimeout(() => setPicker(p), 400);
+  };
+
+  // Earliest moment the picker allows for each case.
+  const pickerNotBefore = (p: PickerFor): number | null => {
+    if (p.kind === 'restart') return Date.parse(p.streak.started_at);
+    const name = p.kind === 'start' ? p.name : p.runs[0].name;
+    const same = [...active, ...past].filter(r => sameName(r.name, name));
+    if (same.length === 0) return null;
+    return Math.max(...same.map(r => (r.ended_at ? Date.parse(r.ended_at) : Date.now())));
+  };
+
+  const pickerTitle = (p: PickerFor) =>
+    p.kind === 'start' ? `When did “${p.name}” start?` : `When did you restart “${p.kind === 'restart' ? p.streak.name : p.runs[0].name}”?`;
+
+  const confirmPicked = async (p: PickerFor, at: string) => {
+    setPicker(null);
+    const name = p.kind === 'restart' ? p.streak.name : p.kind === 'start' ? p.name : p.runs[0].name;
+    if (p.kind === 'restart' && p.streak.id.startsWith('tmp-')) return;
+    try {
+      if (p.kind === 'restart') await api.post(`/api/streaks/${p.streak.id}/restart`, { at });
+      else await api.post('/api/streaks', { name, at });
+    } catch (error) {
+      console.error('[Streaks] dated restart failed:', error);
+      setTimeout(() => Alert.alert(
+        p.kind === 'start' ? "Couldn't start" : "Couldn't restart",
+        serverError(error, `"${name}" wasn't saved. Check your connection and try again.`),
+      ), 400);
     }
     load();
   };
@@ -359,6 +411,16 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
         onDeleteRun={run => confirmDelete(run)}
       />
 
+      <StreakDayPicker
+        visible={picker !== null}
+        title={picker ? pickerTitle(picker) : ''}
+        accent={accent}
+        notBefore={picker ? pickerNotBefore(picker) : null}
+        confirmLabel={picker?.kind === 'start' ? 'Start from this day' : 'Restart from this day'}
+        onCancel={() => setPicker(null)}
+        onConfirm={at => picker && confirmPicked(picker, at)}
+      />
+
       {/* Start a streak */}
       <Modal visible={adding} transparent animationType="slide" onRequestClose={() => setAdding(false)}>
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalRoot}>
@@ -385,7 +447,16 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
               keyboardAppearance="dark"
               autoCapitalize="sentences"
             />
-            <Text style={styles.sheetNote}>Counting starts the moment you tap Start.</Text>
+            <View style={styles.noteRow}>
+              <Text style={styles.sheetNote}>Counting starts the moment you tap Start.</Text>
+              <Pressable
+                onPress={() => draft.trim() && openPicker({ kind: 'start', name: draft.trim() })}
+                disabled={!draft.trim()}
+                hitSlop={8}
+              >
+                <Text style={[styles.sheetLink, t.text, !draft.trim() && styles.disabled]}>Started earlier?</Text>
+              </Pressable>
+            </View>
             <Pressable
               onPress={start}
               disabled={!draft.trim()}
@@ -413,6 +484,9 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
               </View>
               <Pressable onPress={() => restartPast(heldPast)} style={({ pressed }) => [styles.primary, t.primary, pressed && styles.pressed]}>
                 <Text style={[styles.primaryText, t.primaryText]}>Restart from now</Text>
+              </Pressable>
+              <Pressable onPress={() => openPicker({ kind: 'restartPast', runs: heldPast })} style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}>
+                <Text style={styles.secondaryText}>Restart from an earlier day…</Text>
               </Pressable>
               <Pressable onPress={() => confirmDeletePast(heldPast)} style={({ pressed }) => [styles.danger, pressed && styles.pressed]}>
                 <Text style={styles.dangerText}>Delete</Text>
@@ -444,6 +518,9 @@ const StreaksScreen: React.FC<Props> = ({ addRequest }) => {
                 </Pressable>
                 <Pressable onPress={() => act(held, 'restart')} style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}>
                   <Text style={styles.secondaryText}>Restart from now</Text>
+                </Pressable>
+                <Pressable onPress={() => openPicker({ kind: 'restart', streak: held })} style={({ pressed }) => [styles.secondary, pressed && styles.pressed]}>
+                  <Text style={styles.secondaryText}>Restart on an earlier day…</Text>
                 </Pressable>
               </View>
             );
@@ -576,7 +653,9 @@ const styles = StyleSheet.create({
     fontSize: 18,
     color: '#F2F2F2',
   },
-  sheetNote: { fontSize: 12, color: '#8A8A8A' },
+  sheetNote: { flex: 1, fontSize: 12, color: '#8A8A8A' },
+  noteRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  sheetLink: { fontSize: 13, fontWeight: '700' },
 
   stopHead: { alignItems: 'center', gap: 6, paddingVertical: 4 },
   stopTitle: { fontSize: 19, fontWeight: '800', color: '#F2F2F2', textAlign: 'center' },
